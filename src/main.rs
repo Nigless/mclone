@@ -1,4 +1,4 @@
-use std::{ops::Sub, str::FromStr};
+use std::{f32::consts, ops::Sub, str::FromStr};
 
 use bevy::{camera::primitives, color::palettes, pbr::wireframe::WireframePlugin, prelude::*};
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
@@ -9,15 +9,15 @@ use crate::{
     chunk::{BlockMap, CHUNK_HEIGHT, ChunkPlugin, mesh_builder::Face},
     controlled::Controlled,
     generator::{Generator, GeneratorPlugin},
-    interpolated::Lerp,
     main_camera::SetAsMainCamera,
     spectator::{Spectator, SpectatorPlugin},
-    transform::{BigFixed, BigVec3, Rotation, TransformPlugin, Translation},
+    transform::{Rotation, TransformPlugin, Translation},
 };
 mod chunk;
 mod controlled;
 mod generator;
 mod interpolated;
+mod lib;
 mod main_camera;
 mod spectator;
 mod transform;
@@ -32,6 +32,7 @@ fn main() {
             ChunkPlugin,
             GeneratorPlugin,
         ))
+        .insert_resource(AmbientLight::NONE)
         .add_systems(Startup, startup)
         .run();
 }
@@ -42,16 +43,12 @@ fn startup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::from_size(Vec3::ONE * 1.0))),
-        MeshMaterial3d(materials.add(StandardMaterial::from_color(palettes::basic::RED))),
-        Translation::default(),
-    ));
-
-    // * floor
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::ONE * 10.0))),
-        MeshMaterial3d(materials.add(StandardMaterial::from_color(palettes::basic::WHITE))),
-        Translation::default(),
+        DirectionalLight {
+            illuminance: light_consts::lux::OVERCAST_DAY,
+            shadows_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_rotation_x(-consts::PI / 4.)),
     ));
 
     // * spectator

@@ -2,15 +2,16 @@ use std::{
     any::{Any, TypeId},
     collections::HashMap,
     marker::PhantomData,
+    sync::{Arc, RwLock},
 };
 
 use bevy::{
     app::{App, Plugin, PostStartup, Startup},
     asset::{Asset, Assets, RenderAssetUsages},
-    color::{Color, palettes::basic},
+    color::{Color, Srgba, palettes::basic},
     ecs::{
         component::Component,
-        entity::Entity,
+        entity::{self, Entity},
         event::Event,
         lifecycle::Add,
         name::Name,
@@ -25,17 +26,24 @@ use bevy::{
     pbr::{MeshMaterial3d, StandardMaterial, wireframe::WireframeConfig},
     reflect::Reflect,
     state::commands,
+    tasks::TaskPool,
     transform::components::Transform,
     utils::default,
 };
 
 pub mod mesh_builder;
+pub mod simple_mesh_builder;
 use crate::{
-    chunk::mesh_builder::{ChunkMatrix, GreedyMeshBuilder, MeshBuilder, SimpleMeshBuilder},
+    chunk::{
+        mesh_builder::{ChunkMatrix, MeshBuilder},
+        overlapping_mesh_builder::OverlappingMeshBuilder,
+    },
     generator::{self, Generator},
+    lib::vector_3::Vector3,
     transform::Translation,
 };
 
+mod overlapping_mesh_builder;
 pub struct AirBlock;
 
 pub struct StoneBlock;
@@ -100,14 +108,14 @@ pub const CHUNK_CAPACITY: usize = CHUNK_HEIGHT * CHUNK_HEIGHT * CHUNK_HEIGHT;
 #[derive(Component, Clone, Reflect, Debug)]
 #[require(Name::new("chunk"))]
 pub struct Chunk {
-    pos: (i16, i16, i16),
+    pos: Vector3<i16>,
     blocks: [u16; CHUNK_CAPACITY],
 }
 
 impl Chunk {
     pub fn new(x: i16, y: i16, z: i16) -> Self {
         Self {
-            pos: (x, y, z),
+            pos: Vector3 { x, y, z },
             blocks: [0; CHUNK_CAPACITY],
         }
     }
@@ -134,9 +142,9 @@ impl Chunk {
         for x in 0..CHUNK_HEIGHT as u16 {
             for y in 0..CHUNK_HEIGHT as u16 {
                 for z in 0..CHUNK_HEIGHT as u16 {
-                    let abs_x = x as i16 + self.pos.0 * CHUNK_HEIGHT as i16;
-                    let abs_y = y as i16 + self.pos.1 * CHUNK_HEIGHT as i16;
-                    let abs_z = z as i16 + self.pos.2 * CHUNK_HEIGHT as i16;
+                    let abs_x = x as i16 + self.pos.x * CHUNK_HEIGHT as i16;
+                    let abs_y = y as i16 + self.pos.y * CHUNK_HEIGHT as i16;
+                    let abs_z = z as i16 + self.pos.z * CHUNK_HEIGHT as i16;
 
                     self.set_block(x, y, z, get_block(abs_x, abs_y, abs_z));
                 }
@@ -198,11 +206,7 @@ impl Plugin for ChunkPlugin {
                 .register::<AirBlock>(BlockProperties { is_solid: false })
                 .register::<StoneBlock>(BlockProperties { is_solid: true }),
         )
-        .add_systems(PostStartup, (debug_chunk, generate_mesh))
-        .insert_resource(WireframeConfig {
-            global: true,
-            default_color: Color::Srgba(basic::AQUA),
-        });
+        .add_systems(PostStartup, (debug_chunk, generate_mesh));
     }
 }
 
@@ -234,7 +238,7 @@ fn debug_chunk(
     }
 }
 
-fn generate_mesh(
+fn generate_mesh<'a>(
     mut commands: Commands,
     chunk_q: Query<(Entity, &Chunk)>,
     block_map: Res<BlockMap>,
@@ -242,63 +246,59 @@ fn generate_mesh(
     mut materials: ResMut<Assets<StandardMaterial>>,
     generator: Res<Generator>,
 ) {
-    for (entity, chunk) in chunk_q {
-        let x = chunk.pos.0;
-        let y = chunk.pos.1;
-        let z = chunk.pos.2;
+    let chunks: Vec<Option<ChunkMatrix>> = chunk_q
+        .iter()
+        .map(|(_, chunk)| {
+            let pos = &chunk.pos;
 
-        let get_chunk = |x: i16, y: i16, z: i16| {
-            generator
-                .get_chunk(x, y, z)
-                .and_then(|entity| chunk_q.get(entity).ok().map(|c| c.1))
-        };
+            let get_chunk = |x: i16, y: i16, z: i16| {
+                generator
+                    .get_chunk(x, y, z)
+                    .and_then(|entity| chunk_q.get(entity).ok().map(|q| q.1))
+            };
 
-        let Some(chunk_x) = get_chunk(x + 1, y, z) else {
-            continue;
-        };
+            let matrix = ChunkMatrix {
+                target: chunk,
+                x: get_chunk(pos.x + 1, pos.y, pos.z)?,
+                neg_x: get_chunk(pos.x - 1, pos.y, pos.z)?,
+                y: get_chunk(pos.x, pos.y + 1, pos.z)?,
+                neg_y: get_chunk(pos.x, pos.y - 1, pos.z)?,
+                z: get_chunk(pos.x, pos.y, pos.z + 1)?,
+                neg_z: get_chunk(pos.x, pos.y, pos.z - 1)?,
+            };
 
-        let Some(chunk_neg_x) = get_chunk(x - 1, y, z) else {
-            continue;
-        };
+            return Some(matrix);
+        })
+        .collect();
 
-        let Some(chunk_y) = get_chunk(x, y + 1, z) else {
-            continue;
-        };
-
-        let Some(chunk_neg_y) = get_chunk(x, y - 1, z) else {
-            continue;
-        };
-
-        let Some(chunk_z) = get_chunk(x, y, z + 1) else {
-            continue;
-        };
-
-        let Some(chunk_neg_z) = get_chunk(x, y, z - 1) else {
-            continue;
-        };
-
-        let matrix = ChunkMatrix {
-            target: chunk,
-            x: chunk_x,
-            neg_x: chunk_neg_x,
-            y: chunk_y,
-            neg_y: chunk_neg_y,
-            z: chunk_z,
-            neg_z: chunk_neg_z,
-        };
-
-        let mesh = GreedyMeshBuilder {
-            block_map: &block_map,
-            matrix: matrix.clone(),
+    let pool = TaskPool::new();
+    let mut results = pool.scope(|s| {
+        for matrix in chunks.into_iter() {
+            s.spawn(async {
+                Some(Mesh::from(
+                    OverlappingMeshBuilder.build_mesh(&block_map, matrix?),
+                ))
+            })
         }
-        .build_mesh(&matrix);
+    });
 
-        let material = materials.add(StandardMaterial::from_color(basic::RED));
+    let material = materials.add(StandardMaterial {
+        base_color: Color::Srgba(Srgba::rgb(0.8, 0.8, 0.8)),
+        perceptual_roughness: 0.0,
+        ior: 0.0,
+        reflectance: 0.0,
+        ..Default::default()
+    });
+
+    for (i, (entity, _)) in chunk_q.iter().enumerate() {
+        let Some(mesh) = results[i].take() else {
+            continue;
+        };
 
         commands.entity(entity).insert((
             Name::new("chunk RENDERED"),
-            Mesh3d(meshes.add(Mesh::from(mesh))),
-            MeshMaterial3d(material),
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material.clone()),
         ));
     }
 }

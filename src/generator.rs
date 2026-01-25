@@ -10,13 +10,15 @@ use bevy::{
     },
     math::Vec3,
     reflect::Reflect,
+    tasks::TaskPool,
     utils::default,
 };
 use noise::{NoiseFn, Perlin};
 
 use crate::{
     chunk::{AirBlock, BlockMap, CHUNK_HEIGHT, Chunk, StoneBlock},
-    transform::{BigVec3, Translation},
+    lib::{big_fixed::BigFixed, vector_3::Vector3},
+    transform::Translation,
 };
 
 #[derive(Resource, Reflect)]
@@ -24,13 +26,13 @@ use crate::{
 pub struct Generator {
     #[reflect(ignore)]
     noise: Perlin,
-    pub chunks: HashMap<(i16, i16, i16), Entity>,
+    pub chunks: HashMap<Vector3<i16>, Entity>,
 }
 
 impl Generator {
     pub fn generate(&self, x: i16, y: i16, z: i16, map: &BlockMap) -> Chunk {
         let chunk = Chunk::new(x, y, z).filled(|x, y, z| {
-            let scale = 0.05;
+            let scale = 0.02;
 
             let n = self
                 .noise
@@ -47,7 +49,7 @@ impl Generator {
     }
 
     pub fn get_chunk(&self, x: i16, y: i16, z: i16) -> Option<Entity> {
-        self.chunks.get(&(x, y, z)).cloned()
+        self.chunks.get(&Vector3 { x, y, z }).cloned()
     }
 }
 
@@ -71,23 +73,34 @@ impl Plugin for GeneratorPlugin {
 }
 
 fn generate(mut commands: Commands, mut generator: ResMut<Generator>, block_map: Res<BlockMap>) {
-    for x in -3..=3 {
-        for y in -3..=3 {
-            for z in -3..=3 {
+    // let pool = TaskPool::new();
+    // let mut results = pool.scope(|s| {
+    //     for x in -20..=20 {
+    //         for y in -20..=20 {
+    //             for z in -20..=20 {
+    //                 s.spawn(async { (&generator).generate(x, y, z, &block_map) });
+    //             }
+    //         }
+    //     }
+    // });
+
+    for x in -10..=10 {
+        for y in -10..=10 {
+            for z in -10..=10 {
                 let entity = commands
                     .spawn((
                         generator.generate(x, y, z, &block_map),
                         Translation {
-                            value: BigVec3::from(Vec3::new(
-                                x as f32 * CHUNK_HEIGHT as f32,
-                                y as f32 * CHUNK_HEIGHT as f32,
-                                z as f32 * CHUNK_HEIGHT as f32,
-                            )),
+                            value: Vector3::new(
+                                (x as i32 * CHUNK_HEIGHT as i32).into(),
+                                (y as i32 * CHUNK_HEIGHT as i32).into(),
+                                (z as i32 * CHUNK_HEIGHT as i32).into(),
+                            ),
                         },
                     ))
                     .id();
 
-                generator.chunks.insert((x, y, z), entity);
+                generator.chunks.insert(Vector3 { x, y, z }, entity);
             }
         }
     }

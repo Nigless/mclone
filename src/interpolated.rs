@@ -11,9 +11,7 @@ use bevy::{
     time::{Fixed, Time},
 };
 
-pub trait Lerp {
-    fn lerp(&self, rhs: &Self, t: f32) -> Self;
-}
+use crate::lib::traits::Lerp;
 
 #[derive(Component)]
 pub struct Interpolated<C: Component + Lerp + Clone> {
