@@ -6,6 +6,7 @@ use num_bigint::BigInt;
 use num_traits::Float;
 
 use crate::{
+    asset_collection::{AssetCollection, AssetCollectionPlugin},
     chunk::{BlockMap, CHUNK_HEIGHT, ChunkPlugin, mesh_builder::Face},
     controlled::Controlled,
     generator::{Generator, GeneratorPlugin},
@@ -13,6 +14,7 @@ use crate::{
     spectator::{Spectator, SpectatorPlugin},
     transform::{Rotation, TransformPlugin, Translation},
 };
+mod asset_collection;
 mod chunk;
 mod controlled;
 mod generator;
@@ -28,6 +30,7 @@ fn main() {
         .add_plugins((EguiPlugin::default(), WorldInspectorPlugin::new()))
         .add_plugins((
             TransformPlugin,
+            AssetCollectionPlugin,
             SpectatorPlugin,
             ChunkPlugin,
             GeneratorPlugin,
@@ -37,11 +40,7 @@ fn main() {
         .run();
 }
 
-fn startup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn startup(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
             illuminance: light_consts::lux::OVERCAST_DAY,
