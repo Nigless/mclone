@@ -158,14 +158,14 @@ impl<'a> Builder<'a> {
         props.is_solid
     }
 
-    fn mask_x(&self, mut shift: u16) -> Mask {
+    fn mask_x(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_x(shift).map(|id| self.is_solid(id));
 
         shift += 1;
 
-        if shift >= CHUNK_HEIGHT as u16 {
+        if shift >= CHUNK_HEIGHT as u8 {
             shift = 0;
             chunk = self.matrix.x;
         }
@@ -178,7 +178,7 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn mask_neg_x(&self, mut shift: u16) -> Mask {
+    fn mask_neg_x(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_x(shift).map(|id| self.is_solid(id));
@@ -186,7 +186,7 @@ impl<'a> Builder<'a> {
         shift = shift.saturating_sub(1);
 
         if shift == 0 {
-            shift = (CHUNK_HEIGHT - 1) as u16;
+            shift = (CHUNK_HEIGHT - 1) as u8;
             chunk = self.matrix.neg_x;
         }
 
@@ -198,14 +198,14 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn mask_y(&self, mut shift: u16) -> Mask {
+    fn mask_y(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_y(shift).map(|id| self.is_solid(id));
 
         shift += 1;
 
-        if shift >= CHUNK_HEIGHT as u16 {
+        if shift >= CHUNK_HEIGHT as u8 {
             shift = 0;
             chunk = self.matrix.y;
         }
@@ -218,7 +218,7 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn mask_neg_y(&self, mut shift: u16) -> Mask {
+    fn mask_neg_y(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_y(shift).map(|id| self.is_solid(id));
@@ -226,7 +226,7 @@ impl<'a> Builder<'a> {
         shift = shift.saturating_sub(1);
 
         if shift == 0 {
-            shift = (CHUNK_HEIGHT - 1) as u16;
+            shift = (CHUNK_HEIGHT - 1) as u8;
             chunk = self.matrix.neg_y;
         }
 
@@ -238,14 +238,14 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn mask_z(&self, mut shift: u16) -> Mask {
+    fn mask_z(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_z(shift).map(|id| self.is_solid(id));
 
         shift += 1;
 
-        if shift >= CHUNK_HEIGHT as u16 {
+        if shift >= CHUNK_HEIGHT as u8 {
             shift = 0;
             chunk = self.matrix.z;
         }
@@ -258,7 +258,7 @@ impl<'a> Builder<'a> {
         };
     }
 
-    fn mask_neg_z(&self, mut shift: u16) -> Mask {
+    fn mask_neg_z(&self, mut shift: u8) -> Mask {
         let mut chunk = self.matrix.target;
 
         let target_slice = chunk.slice_z(shift).map(|id| self.is_solid(id));
@@ -266,7 +266,7 @@ impl<'a> Builder<'a> {
         shift = shift.saturating_sub(1);
 
         if shift == 0 {
-            shift = (CHUNK_HEIGHT - 1) as u16;
+            shift = (CHUNK_HEIGHT - 1) as u8;
             chunk = self.matrix.neg_z;
         }
 
@@ -295,7 +295,7 @@ impl MeshBuilder for OverlappingMeshBuilder {
             Direction::Z,
             Direction::NegZ,
         ] {
-            for shift in 0..CHUNK_HEIGHT as u16 {
+            for shift in 0..CHUNK_HEIGHT as u8 {
                 let mut mask = match direction {
                     Direction::X => builder.mask_x(shift),
                     Direction::NegX => builder.mask_neg_x(shift),
@@ -367,7 +367,7 @@ impl MeshBuilder for OverlappingMeshBuilder {
                         mesh.push(
                             face.start(start_v as u8, start_h as u8)
                                 .end(end_v as u8, end_h as u8)
-                                .shift(shift as u8),
+                                .shift(shift),
                         );
                     }
                 }

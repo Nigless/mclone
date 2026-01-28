@@ -6,8 +6,9 @@ use std::{
 };
 
 use bevy::{
-    app::{App, Plugin, PostStartup, Startup},
+    app::{App, FixedFirst, Plugin, PostStartup, Startup},
     asset::{Asset, Assets, RenderAssetUsages},
+    camera::visibility::Visibility,
     color::{Color, Srgba, palettes::basic},
     ecs::{
         component::Component,
@@ -16,26 +17,33 @@ use bevy::{
         lifecycle::Add,
         name::Name,
         observer::On,
+        query::Without,
         reflect::ReflectResource,
         resource::Resource,
         system::{Commands, Query, Res, ResMut, command},
+        world::World,
     },
     gizmos::{self, GizmoAsset, retained::Gizmo},
-    math::{Vec3, primitives::Cuboid},
+    math::{
+        Vec3,
+        primitives::{self, Capsule3d, Cuboid, Line3d},
+    },
     mesh::{Indices, Mesh, Mesh3d, PrimitiveTopology},
     pbr::{MeshMaterial3d, StandardMaterial, wireframe::WireframeConfig},
+    platform::collections::HashSet,
     reflect::Reflect,
+    render::{render_resource::Buffer, renderer::RenderDevice, storage::ShaderStorageBuffer},
     state::commands,
-    tasks::TaskPool,
+    tasks::{Task, TaskPool, futures_lite::future},
     transform::components::Transform,
     utils::default,
 };
-
 pub mod mesh_builder;
 pub mod simple_mesh_builder;
 use crate::{
+    asset_collection::{AssetCollection, AssetRef, InsertAsset},
     chunk::{
-        mesh_builder::{ChunkMatrix, MeshBuilder},
+        mesh_builder::{ChunkMatrix, Direction, MeshBuilder, VoxelMesh},
         overlapping_mesh_builder::OverlappingMeshBuilder,
     },
     generator::{self, Generator},
@@ -44,11 +52,28 @@ use crate::{
 };
 
 mod overlapping_mesh_builder;
+
+struct ChunkMaterialAsset;
+
+impl AssetRef for ChunkMaterialAsset {
+    type Output = StandardMaterial;
+
+    fn get() -> Self::Output {
+        StandardMaterial {
+            base_color: Color::Srgba(Srgba::rgb(0.8, 0.8, 0.8)),
+            perceptual_roughness: 0.0,
+            ior: 0.0,
+            reflectance: 0.0,
+            ..Default::default()
+        }
+    }
+}
+
 pub struct AirBlock;
 
 pub struct StoneBlock;
 
-#[derive(Reflect)]
+#[derive(Reflect, Clone)]
 pub struct BlockProperties {
     is_solid: bool,
 }
@@ -56,7 +81,7 @@ pub struct BlockProperties {
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub struct BlockId(u16);
 
-#[derive(Resource, Reflect)]
+#[derive(Resource, Reflect, Clone)]
 #[reflect(Resource)]
 pub struct BlockMap {
     type_to_id: HashMap<TypeId, (u16, BlockProperties)>,
@@ -107,20 +132,26 @@ pub const CHUNK_CAPACITY: usize = CHUNK_HEIGHT * CHUNK_HEIGHT * CHUNK_HEIGHT;
 
 #[derive(Component, Clone, Reflect, Debug)]
 #[require(Name::new("chunk"))]
+#[require(Visibility)]
 pub struct Chunk {
-    pos: Vector3<i16>,
-    blocks: [u16; CHUNK_CAPACITY],
+    pub pos: Vector3<i128>,
 }
 
 impl Chunk {
-    pub fn new(x: i16, y: i16, z: i16) -> Self {
-        Self {
+    pub fn new(x: i128, y: i128, z: i128) -> Self {
+        Chunk {
             pos: Vector3 { x, y, z },
-            blocks: [0; CHUNK_CAPACITY],
         }
     }
+}
 
-    fn index(x: u16, y: u16, z: u16) -> usize {
+#[derive(Debug)]
+pub struct ChunkData {
+    data: [u16; CHUNK_CAPACITY],
+}
+
+impl ChunkData {
+    fn index(x: u8, y: u8, z: u8) -> usize {
         let x = x as usize;
         let y = y as usize;
         let z = z as usize;
@@ -128,74 +159,80 @@ impl Chunk {
         x + y * CHUNK_HEIGHT + z * CHUNK_HEIGHT * CHUNK_HEIGHT
     }
 
-    fn set_block(&mut self, x: u16, y: u16, z: u16, id: BlockId) {
-        self.blocks[Self::index(x, y, z)] = id.0;
-    }
+    pub fn filled(get_block: impl Fn(u8, u8, u8) -> BlockId) -> Self {
+        let mut chunk = ChunkData {
+            data: [0; CHUNK_CAPACITY],
+        };
 
-    fn get_block(&self, x: u16, y: u16, z: u16) -> BlockId {
-        let id = self.blocks[Self::index(x, y, z)];
-
-        BlockId(id)
-    }
-
-    pub fn filled(mut self, get_block: impl Fn(i16, i16, i16) -> BlockId) -> Self {
-        for x in 0..CHUNK_HEIGHT as u16 {
-            for y in 0..CHUNK_HEIGHT as u16 {
-                for z in 0..CHUNK_HEIGHT as u16 {
-                    let abs_x = x as i16 + self.pos.x * CHUNK_HEIGHT as i16;
-                    let abs_y = y as i16 + self.pos.y * CHUNK_HEIGHT as i16;
-                    let abs_z = z as i16 + self.pos.z * CHUNK_HEIGHT as i16;
-
-                    self.set_block(x, y, z, get_block(abs_x, abs_y, abs_z));
+        for x in 0..CHUNK_HEIGHT as u8 {
+            for y in 0..CHUNK_HEIGHT as u8 {
+                for z in 0..CHUNK_HEIGHT as u8 {
+                    chunk.data[Self::index(x, y, z)] = get_block(x, y, z).0;
                 }
             }
         }
 
-        self
+        chunk
     }
 
-    pub fn slice_x(&self, shift: u16) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
+    pub fn get_block(&self, x: u8, y: u8, z: u8) -> BlockId {
+        BlockId(self.data[Self::index(x, y, z)])
+    }
+
+    pub fn slice_x(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
         let x = shift;
         let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
         let mut idx = 0;
 
-        for z in 0..CHUNK_HEIGHT as u16 {
-            for y in 0..CHUNK_HEIGHT as u16 {
-                slice[idx] = BlockId(self.blocks[Self::index(x, y, z)]);
+        for z in 0..CHUNK_HEIGHT as u8 {
+            for y in 0..CHUNK_HEIGHT as u8 {
+                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
                 idx += 1;
             }
         }
         slice
     }
 
-    pub fn slice_y(&self, shift: u16) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
+    pub fn slice_y(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
         let y = shift;
         let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
         let mut idx = 0;
 
-        for z in 0..CHUNK_HEIGHT as u16 {
-            for x in 0..CHUNK_HEIGHT as u16 {
-                slice[idx] = BlockId(self.blocks[Self::index(x, y, z)]);
+        for z in 0..CHUNK_HEIGHT as u8 {
+            for x in 0..CHUNK_HEIGHT as u8 {
+                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
                 idx += 1;
             }
         }
         slice
     }
 
-    pub fn slice_z(&self, shift: u16) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
+    pub fn slice_z(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
         let z = shift;
         let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
         let mut idx = 0;
 
-        for y in 0..CHUNK_HEIGHT as u16 {
-            for x in 0..CHUNK_HEIGHT as u16 {
-                slice[idx] = BlockId(self.blocks[Self::index(x, y, z)]);
+        for y in 0..CHUNK_HEIGHT as u8 {
+            for x in 0..CHUNK_HEIGHT as u8 {
+                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
                 idx += 1;
             }
         }
         slice
     }
 }
+
+#[derive(Component)]
+pub struct ChunkGenerationPending(pub Task<ChunkData>);
+
+#[derive(Component)]
+pub struct ChunkGenerationReady(pub ChunkData);
+
+#[derive(Component)]
+pub struct ChunkMeshingPending(pub Task<(ChunkData, VoxelMesh)>);
+
+#[derive(Component)]
+pub struct ChunkMeshingReady(VoxelMesh);
 
 pub struct ChunkPlugin;
 
@@ -206,99 +243,56 @@ impl Plugin for ChunkPlugin {
                 .register::<AirBlock>(BlockProperties { is_solid: false })
                 .register::<StoneBlock>(BlockProperties { is_solid: true }),
         )
-        .add_systems(PostStartup, (debug_chunk, generate_mesh));
-    }
-}
-
-fn debug_chunk(
-    mut commands: Commands,
-    chunk_q: Query<(Entity, &Translation)>,
-    mut gizmo_assets: ResMut<Assets<GizmoAsset>>,
-) {
-    let mut gizmo = GizmoAsset::default();
-
-    gizmo.cuboid(
-        Transform {
-            scale: Vec3::ONE * CHUNK_HEIGHT as f32,
-            ..default()
-        },
-        basic::RED,
-    );
-
-    let handle = gizmo_assets.add(gizmo);
-
-    for (entity, translation) in chunk_q {
-        commands.entity(entity).with_child((
-            Gizmo {
-                handle: handle.clone(),
-                ..default()
-            },
-            translation.clone(),
-        ));
+        .add_systems(FixedFirst, generate_mesh)
+        .insert_asset::<ChunkMaterialAsset>();
     }
 }
 
 fn generate_mesh<'a>(
     mut commands: Commands,
-    chunk_q: Query<(Entity, &Chunk)>,
+    chunk_q: Query<(Entity, &Chunk), Without<ChunkMeshingReady>>,
+    chunk_generated_q: Query<&ChunkGenerationReady>,
     block_map: Res<BlockMap>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    materials: Res<AssetCollection<StandardMaterial>>,
     generator: Res<Generator>,
 ) {
-    let chunks: Vec<Option<ChunkMatrix>> = chunk_q
-        .iter()
-        .map(|(_, chunk)| {
-            let pos = &chunk.pos;
+    let chunks = chunk_q.iter().filter_map(|(entity, chunk)| {
+        let pos = &chunk.pos;
 
-            let get_chunk = |x: i16, y: i16, z: i16| {
-                generator
-                    .get_chunk(x, y, z)
-                    .and_then(|entity| chunk_q.get(entity).ok().map(|q| q.1))
-            };
+        let get_chunk = |x: i128, y: i128, z: i128| {
+            generator
+                .get_chunk(x, y, z)
+                .and_then(|entity| chunk_generated_q.get(entity).ok().map(|q| &q.0))
+        };
 
-            let matrix = ChunkMatrix {
-                target: chunk,
-                x: get_chunk(pos.x + 1, pos.y, pos.z)?,
-                neg_x: get_chunk(pos.x - 1, pos.y, pos.z)?,
-                y: get_chunk(pos.x, pos.y + 1, pos.z)?,
-                neg_y: get_chunk(pos.x, pos.y - 1, pos.z)?,
-                z: get_chunk(pos.x, pos.y, pos.z + 1)?,
-                neg_z: get_chunk(pos.x, pos.y, pos.z - 1)?,
-            };
+        let matrix = ChunkMatrix {
+            target: get_chunk(pos.x, pos.y, pos.z)?,
+            x: get_chunk(pos.x + 1, pos.y, pos.z)?,
+            neg_x: get_chunk(pos.x - 1, pos.y, pos.z)?,
+            y: get_chunk(pos.x, pos.y + 1, pos.z)?,
+            neg_y: get_chunk(pos.x, pos.y - 1, pos.z)?,
+            z: get_chunk(pos.x, pos.y, pos.z + 1)?,
+            neg_z: get_chunk(pos.x, pos.y, pos.z - 1)?,
+        };
 
-            return Some(matrix);
-        })
-        .collect();
+        return Some((entity, matrix));
+    });
 
     let pool = TaskPool::new();
-    let mut results = pool.scope(|s| {
-        for matrix in chunks.into_iter() {
-            s.spawn(async {
-                Some(Mesh::from(
-                    OverlappingMeshBuilder.build_mesh(&block_map, matrix?),
-                ))
-            })
+    let results = pool.scope(|s| {
+        let block_map = &block_map;
+
+        for (entity, matrix) in chunks.take(8) {
+            s.spawn(async move { (entity, OverlappingMeshBuilder.build_mesh(block_map, matrix)) })
         }
     });
 
-    let material = materials.add(StandardMaterial {
-        base_color: Color::Srgba(Srgba::rgb(0.8, 0.8, 0.8)),
-        perceptual_roughness: 0.0,
-        ior: 0.0,
-        reflectance: 0.0,
-        ..Default::default()
-    });
-
-    for (i, (entity, _)) in chunk_q.iter().enumerate() {
-        let Some(mesh) = results[i].take() else {
-            continue;
-        };
-
+    for (entity, mesh) in results {
         commands.entity(entity).insert((
-            Name::new("chunk RENDERED"),
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material.clone()),
+            Mesh3d(meshes.add(Mesh::from(mesh.clone()))),
+            MeshMaterial3d(materials.get::<ChunkMaterialAsset>()),
+            ChunkMeshingReady(mesh),
         ));
     }
 }

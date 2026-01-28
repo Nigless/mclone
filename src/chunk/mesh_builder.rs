@@ -2,53 +2,55 @@ use bevy::{
     asset::RenderAssetUsages,
     ecs::schedule::Chain,
     math::{Vec2, Vec3},
-    mesh::{Indices, Mesh, PrimitiveTopology},
+    mesh::{Indices, Mesh, MeshVertexAttribute, PrimitiveTopology},
     utils::default,
 };
 use noise::Vector2;
 
-use crate::chunk::{self, AirBlock, BlockId, BlockMap, BlockProperties, CHUNK_HEIGHT, Chunk};
+use crate::chunk::{
+    self, AirBlock, BlockId, BlockMap, BlockProperties, CHUNK_HEIGHT, Chunk, ChunkData,
+};
 
 #[derive(Debug, Clone)]
 pub struct ChunkMatrix<'a> {
-    pub target: &'a Chunk,
-    pub x: &'a Chunk,
-    pub neg_x: &'a Chunk,
-    pub y: &'a Chunk,
-    pub neg_y: &'a Chunk,
-    pub z: &'a Chunk,
-    pub neg_z: &'a Chunk,
+    pub target: &'a ChunkData,
+    pub x: &'a ChunkData,
+    pub neg_x: &'a ChunkData,
+    pub y: &'a ChunkData,
+    pub neg_y: &'a ChunkData,
+    pub z: &'a ChunkData,
+    pub neg_z: &'a ChunkData,
 }
 
 impl<'a> ChunkMatrix<'a> {
     pub fn get_block(&self, x: i16, y: i16, z: i16) -> BlockId {
-        let last_block = CHUNK_HEIGHT as u16 - 1;
+        let last_block = CHUNK_HEIGHT as u8 - 1;
 
         if x < 0 {
-            return self.neg_x.get_block(last_block, y as u16, z as u16);
+            return self.neg_x.get_block(last_block, y as u8, z as u8);
         }
 
         if y < 0 {
-            return self.neg_y.get_block(x as u16, last_block, z as u16);
+            return self.neg_y.get_block(x as u8, last_block, z as u8);
         }
 
         if z < 0 {
-            return self.neg_z.get_block(x as u16, y as u16, last_block);
+            return self.neg_z.get_block(x as u8, y as u8, last_block);
         }
 
         if x >= CHUNK_HEIGHT as i16 {
-            return self.x.get_block(0, y as u16, z as u16);
+            return self.x.get_block(0, y as u8, z as u8);
         }
 
         if y >= CHUNK_HEIGHT as i16 {
-            return self.y.get_block(x as u16, 0, z as u16);
+            return self.y.get_block(x as u8, 0, z as u8);
         }
 
         if z >= CHUNK_HEIGHT as i16 {
-            return self.z.get_block(x as u16, y as u16, 0);
+            return self.z.get_block(x as u8, y as u8, 0);
         }
 
-        self.target.get_block(x as u16, y as u16, z as u16)
+        self.target.get_block(x as u8, y as u8, z as u8)
     }
 }
 
@@ -66,69 +68,74 @@ pub enum Direction {
 #[derive(Debug, Clone)]
 pub struct Face {
     direction: Direction,
-    shift: u8,
     start: Vector2<u8>,
     end: Vector2<u8>,
+    shift: u8,
+    indexes: Vec<u8>,
 }
 
 impl Face {
+    fn empty() -> Self {
+        Self {
+            direction: Direction::X,
+            shift: default(),
+            start: default(),
+            end: default(),
+            indexes: default(),
+        }
+    }
+
     pub fn from_x() -> Self {
         Self {
             direction: Direction::X,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn from_neg_x() -> Self {
         Self {
             direction: Direction::NegX,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn from_y() -> Self {
         Self {
             direction: Direction::Y,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn from_neg_y() -> Self {
         Self {
             direction: Direction::NegY,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn from_z() -> Self {
         Self {
             direction: Direction::Z,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn from_neg_z() -> Self {
         Self {
             direction: Direction::NegZ,
-            shift: 0,
-            start: Vector2::default(),
-            end: Vector2::default(),
+            ..Self::empty()
         }
     }
 
     pub fn quad(mut self, a: u8, b: u8) -> Self {
         self.start = Vector2::new(a, b);
         self.end = Vector2::new(a, b);
+
+        self
+    }
+
+    pub fn indexes(mut self, indexes: &[u8]) -> Self {
+        self.indexes.extend(indexes);
 
         self
     }
@@ -223,14 +230,14 @@ impl Face {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct VoxelMesh {
-    x: Vec<Face>,
-    neg_x: Vec<Face>,
-    y: Vec<Face>,
-    neg_y: Vec<Face>,
-    z: Vec<Face>,
-    neg_z: Vec<Face>,
+    pub x: Vec<Face>,
+    pub neg_x: Vec<Face>,
+    pub y: Vec<Face>,
+    pub neg_y: Vec<Face>,
+    pub z: Vec<Face>,
+    pub neg_z: Vec<Face>,
 }
 
 impl VoxelMesh {

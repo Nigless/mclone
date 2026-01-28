@@ -125,6 +125,14 @@ impl From<i32> for BigFixed {
     }
 }
 
+impl From<i128> for BigFixed {
+    fn from(value: i128) -> Self {
+        BigFixed {
+            int: BigInt::from(value as i128 * SCALE_FACTOR as i128),
+        }
+    }
+}
+
 impl Add for &BigFixed {
     type Output = BigFixed;
 
