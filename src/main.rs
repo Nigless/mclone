@@ -1,6 +1,9 @@
 use std::{f32::consts, ops::Sub, str::FromStr};
 
-use bevy::{camera::primitives, color::palettes, pbr::wireframe::WireframePlugin, prelude::*};
+use bevy::{
+    camera::primitives, color::palettes, dev_tools::fps_overlay::FpsOverlayPlugin,
+    pbr::wireframe::WireframePlugin, prelude::*,
+};
 use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
 use num_bigint::BigInt;
 use num_traits::Float;
@@ -26,7 +29,11 @@ mod transform;
 
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, WireframePlugin::default()))
+        .add_plugins((
+            DefaultPlugins,
+            WireframePlugin::default(),
+            FpsOverlayPlugin::default(),
+        ))
         .add_plugins((EguiPlugin::default(), WorldInspectorPlugin::new()))
         .add_plugins((
             TransformPlugin,
