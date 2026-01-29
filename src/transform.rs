@@ -116,9 +116,15 @@ fn convert_transform(
     for (object_entity, object_translation) in object_q.iter() {
         let position = &object_translation.value - &camera_translation.value;
 
-        let distance = position.length();
+        if position.x.abs() > f32::MAX.into() {
+            continue;
+        }
 
-        if distance > f32::MAX.into() {
+        if position.y.abs() > f32::MAX.into() {
+            continue;
+        }
+
+        if position.z.abs() > f32::MAX.into() {
             continue;
         }
 
