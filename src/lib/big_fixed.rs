@@ -1,6 +1,7 @@
 use std::{
     fmt::{Debug, Display, Formatter},
-    ops::{Add, AddAssign, Div, Mul, Neg, Sub},
+    i32,
+    ops::{Add, AddAssign, Div, Mul, Neg, Rem, Sub},
     str::FromStr,
 };
 
@@ -30,6 +31,12 @@ impl BigFixed {
 
         BigFixed { int: result }
     }
+
+    pub fn abs(&self) -> BigFixed {
+        BigFixed {
+            int: self.int.abs(),
+        }
+    }
 }
 
 impl Sqrt for BigFixed {
@@ -39,6 +46,7 @@ impl Sqrt for BigFixed {
         }
     }
 }
+
 impl FromStr for BigFixed {
     type Err = ();
 
@@ -235,6 +243,26 @@ impl Div for BigFixed {
     }
 }
 
+impl Rem for &BigFixed {
+    type Output = BigFixed;
+
+    fn rem(self, rhs: Self) -> Self::Output {
+        BigFixed {
+            int: &self.int % &rhs.int,
+        }
+    }
+}
+
+impl Rem for BigFixed {
+    type Output = BigFixed;
+
+    fn rem(self, rhs: Self) -> Self::Output {
+        BigFixed {
+            int: &self.int % &rhs.int,
+        }
+    }
+}
+
 impl From<BigFixed> for f32 {
     fn from(value: BigFixed) -> Self {
         let int = value.int.to_f64();
@@ -248,5 +276,37 @@ impl From<BigFixed> for f32 {
         };
 
         (int / SCALE_FACTOR as f64) as f32
+    }
+}
+
+impl From<BigFixed> for i32 {
+    fn from(value: BigFixed) -> Self {
+        let int = value.int.to_i64();
+
+        let Some(int) = int else {
+            if value.int.is_negative() {
+                return i32::MIN;
+            }
+
+            return i32::MAX;
+        };
+
+        (int / SCALE_FACTOR as i64) as i32
+    }
+}
+
+impl From<BigFixed> for i128 {
+    fn from(value: BigFixed) -> Self {
+        let int = value.int.to_i128();
+
+        let Some(int) = int else {
+            if value.int.is_negative() {
+                return i128::MIN;
+            }
+
+            return i128::MAX;
+        };
+
+        int / SCALE_FACTOR as i128
     }
 }

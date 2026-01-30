@@ -4,7 +4,7 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Not, Sub};
 
 use crate::lib::traits::{Lerp, Sqrt};
 
-#[derive(Hash, Reflect, Eq, PartialEq, Clone, Debug, Default)]
+#[derive(Hash, Reflect, Eq, PartialEq, Clone, Debug, Default, Copy)]
 pub struct Vector3<T> {
     pub x: T,
     pub y: T,
@@ -198,6 +198,20 @@ impl<T: Mul<Output = T>> Mul<Vector3<T>> for Vector3<T> {
             x: self.x * other.x,
             y: self.y * other.y,
             z: self.z * other.z,
+        }
+    }
+}
+
+impl<T> Mul<&T> for Vector3<T>
+where
+    for<'a> &'a T: Mul<Output = T>,
+{
+    type Output = Self;
+    fn mul(self, other: &T) -> Self {
+        Vector3 {
+            x: &self.x * &other,
+            y: &self.y * &other,
+            z: &self.z * &other,
         }
     }
 }

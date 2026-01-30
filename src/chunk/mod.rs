@@ -17,7 +17,7 @@ use bevy::{
         lifecycle::Add,
         name::Name,
         observer::On,
-        query::Without,
+        query::{With, Without},
         reflect::ReflectResource,
         resource::Resource,
         system::{Commands, Query, Res, ResMut, command},
@@ -34,7 +34,7 @@ use bevy::{
     reflect::Reflect,
     render::{render_resource::Buffer, renderer::RenderDevice, storage::ShaderStorageBuffer},
     state::commands,
-    tasks::{Task, TaskPool, futures_lite::future},
+    tasks::{AsyncComputeTaskPool, Task, TaskPool, futures_lite::future},
     transform::components::Transform,
     utils::default,
 };
@@ -226,10 +226,16 @@ impl ChunkData {
 pub struct ChunkGenerationPending(pub Task<ChunkData>);
 
 #[derive(Component)]
-pub struct ChunkGenerationReady(pub ChunkData);
+pub struct ChunkGenerationReady(Option<ChunkData>);
+
+impl ChunkGenerationReady {
+    pub fn new(data: ChunkData) -> Self {
+        Self(Some(data))
+    }
+}
 
 #[derive(Component)]
-pub struct ChunkMeshingPending(pub Task<(ChunkData, VoxelMesh)>);
+pub struct ChunkMeshingPending(pub Task<(VoxelMesh, Vec<(Entity, ChunkData)>)>);
 
 #[derive(Component)]
 pub struct ChunkMeshingReady(VoxelMesh);
@@ -243,56 +249,122 @@ impl Plugin for ChunkPlugin {
                 .register::<AirBlock>(BlockProperties { is_solid: false })
                 .register::<StoneBlock>(BlockProperties { is_solid: true }),
         )
-        .add_systems(FixedFirst, generate_mesh)
+        .add_systems(
+            FixedFirst,
+            (start_mesh_generating, complete_mesh_generating),
+        )
         .insert_asset::<ChunkMaterialAsset>();
     }
 }
 
-fn generate_mesh<'a>(
+fn start_mesh_generating(
     mut commands: Commands,
-    chunk_q: Query<(Entity, &Chunk), Without<ChunkMeshingReady>>,
-    chunk_generated_q: Query<&ChunkGenerationReady>,
+    chunk_q: Query<(Entity, &Chunk), (Without<ChunkMeshingReady>, Without<ChunkMeshingPending>)>,
+    mut generated_chunk_q: Query<&mut ChunkGenerationReady>,
+    generator: Res<Generator>,
     block_map: Res<BlockMap>,
+    pending_chunks_q: Query<(), With<ChunkMeshingPending>>,
+) {
+    let mut task_count = pending_chunks_q.count();
+
+    if task_count >= 20 {
+        return;
+    }
+
+    let data = generator.priority.iter().flatten().filter_map(|entity| {
+        let (entity, chunk) = chunk_q.get(*entity).ok()?;
+
+        let pos = chunk.pos;
+
+        let data: Option<Vec<_>> = [
+            pos,
+            pos + Vector3::x(),
+            pos - Vector3::x(),
+            pos + Vector3::y(),
+            pos - Vector3::y(),
+            pos + Vector3::z(),
+            pos - Vector3::z(),
+        ]
+        .into_iter()
+        .map(|pos| {
+            let Some(entity) = generator.get_chunk(pos.x, pos.y, pos.z) else {
+                return None;
+            };
+
+            let Some(chunk) = generated_chunk_q.get(entity).ok() else {
+                return None;
+            };
+
+            let Some(_) = &chunk.0 else {
+                return None;
+            };
+
+            Some(entity)
+        })
+        .collect();
+
+        let data: Vec<_> = data?
+            .into_iter()
+            .map(|e| (e, generated_chunk_q.get_mut(e).unwrap().0.take().unwrap()))
+            .collect();
+
+        return Some((entity, data));
+    });
+
+    for (target, data) in data {
+        let block_map = block_map.clone();
+
+        let pool = AsyncComputeTaskPool::get();
+        let task = pool.spawn(async move {
+            let matrix = ChunkMatrix {
+                target: &data[0].1,
+                x: &data[1].1,
+                neg_x: &data[2].1,
+                y: &data[3].1,
+                neg_y: &data[4].1,
+                z: &data[5].1,
+                neg_z: &data[6].1,
+            };
+
+            (OverlappingMeshBuilder.build_mesh(&block_map, matrix), data)
+        });
+
+        commands
+            .entity(target)
+            .try_insert(ChunkMeshingPending(task));
+
+        if task_count >= 20 {
+            return;
+        }
+
+        task_count += 1;
+    }
+}
+
+fn complete_mesh_generating(
+    mut commands: Commands,
+    chunk_q: Query<(Entity, &mut ChunkMeshingPending)>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<AssetCollection<StandardMaterial>>,
-    generator: Res<Generator>,
 ) {
-    let chunks = chunk_q.iter().filter_map(|(entity, chunk)| {
-        let pos = &chunk.pos;
-
-        let get_chunk = |x: i128, y: i128, z: i128| {
-            generator
-                .get_chunk(x, y, z)
-                .and_then(|entity| chunk_generated_q.get(entity).ok().map(|q| &q.0))
+    for (entity, mut meshing) in chunk_q {
+        let Some((mesh, data)) = future::block_on(future::poll_once(&mut meshing.0)) else {
+            continue;
         };
 
-        let matrix = ChunkMatrix {
-            target: get_chunk(pos.x, pos.y, pos.z)?,
-            x: get_chunk(pos.x + 1, pos.y, pos.z)?,
-            neg_x: get_chunk(pos.x - 1, pos.y, pos.z)?,
-            y: get_chunk(pos.x, pos.y + 1, pos.z)?,
-            neg_y: get_chunk(pos.x, pos.y - 1, pos.z)?,
-            z: get_chunk(pos.x, pos.y, pos.z + 1)?,
-            neg_z: get_chunk(pos.x, pos.y, pos.z - 1)?,
-        };
-
-        return Some((entity, matrix));
-    });
-
-    let pool = TaskPool::new();
-    let results = pool.scope(|s| {
-        let block_map = &block_map;
-
-        for (entity, matrix) in chunks.take(8) {
-            s.spawn(async move { (entity, OverlappingMeshBuilder.build_mesh(block_map, matrix)) })
+        for (entity, data) in data {
+            commands
+                .entity(entity)
+                .try_insert(ChunkGenerationReady::new(data));
         }
-    });
 
-    for (entity, mesh) in results {
-        commands.entity(entity).insert((
-            Mesh3d(meshes.add(Mesh::from(mesh.clone()))),
-            MeshMaterial3d(materials.get::<ChunkMaterialAsset>()),
-            ChunkMeshingReady(mesh),
-        ));
+        commands
+            .entity(entity)
+            .try_remove::<ChunkMeshingPending>()
+            .try_insert((
+                ChunkMeshingReady(mesh.clone()),
+                Mesh3d(meshes.add(Mesh::from(mesh))),
+                MeshMaterial3d(materials.get::<ChunkMaterialAsset>()),
+            ));
     }
 }
