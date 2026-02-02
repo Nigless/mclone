@@ -1,8 +1,8 @@
 use bevy::{math::Vec3, reflect::Reflect};
-use num_traits::{Float, One, Zero};
-use std::ops::{Add, AddAssign, Div, Mul, Neg, Not, Sub};
+use num_traits::{One, Zero};
+use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 
-use crate::lib::traits::{Lerp, Sqrt};
+use crate::utils::traits::{Lerp, Sqrt};
 
 #[derive(Hash, Reflect, Eq, PartialEq, Clone, Debug, Default, Copy)]
 pub struct Vector3<T> {

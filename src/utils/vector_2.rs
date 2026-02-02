@@ -1,11 +1,8 @@
-use bevy::{
-    math::{Vec2, Vec3},
-    reflect::Reflect,
-};
-use num_traits::{Float, One, Zero};
-use std::ops::{Add, AddAssign, Div, Mul, Neg, Not, Sub};
+use bevy::{math::Vec2, reflect::Reflect};
+use num_traits::{One, Zero};
+use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 
-use crate::lib::traits::{Lerp, Sqrt};
+use crate::utils::traits::{Lerp, Sqrt};
 
 #[derive(Hash, Reflect, Eq, PartialEq, Clone, Debug, Default)]
 pub struct Vector2<T> {

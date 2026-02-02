@@ -1,17 +1,14 @@
-use std::fmt::{Debug, Display};
-
 use bevy::{
-    app::{App, Plugin, PostUpdate},
+    app::{App, PostUpdate},
     ecs::{
         component::{Component, Mutable},
         entity::Entity,
-        query::QueryData,
         system::{Commands, Query, Res},
     },
     time::{Fixed, Time},
 };
 
-use crate::lib::traits::Lerp;
+use crate::utils::traits::Lerp;
 
 #[derive(Component)]
 pub struct Interpolated<C: Component + Lerp + Clone> {

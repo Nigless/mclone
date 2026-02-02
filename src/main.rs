@@ -22,7 +22,7 @@ mod chunk;
 mod controlled;
 mod generator;
 mod interpolated;
-mod lib;
+mod utils;
 mod main_camera;
 mod spectator;
 mod transform;

@@ -1,7 +1,4 @@
-use bevy::{
-    app::{App, Plugin},
-    ecs::component::Component,
-};
+use bevy::ecs::component::Component;
 
 #[derive(Component)]
 pub struct Controlled;

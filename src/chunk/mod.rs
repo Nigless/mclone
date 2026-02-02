@@ -1,57 +1,39 @@
-use std::{
-    any::{Any, TypeId},
-    collections::HashMap,
-    marker::PhantomData,
-    sync::{Arc, RwLock},
-};
+use std::{any::TypeId, collections::HashMap};
 
 use bevy::{
-    app::{App, FixedFirst, Plugin, PostStartup, Startup},
-    asset::{Asset, Assets, RenderAssetUsages},
+    app::{App, FixedFirst, Plugin},
+    asset::Assets,
     camera::visibility::Visibility,
-    color::{Color, Srgba, palettes::basic},
+    color::{Color, Srgba},
     ecs::{
         component::Component,
-        entity::{self, Entity},
-        event::Event,
-        lifecycle::Add,
+        entity::Entity,
         name::Name,
-        observer::On,
-        query::{With, Without},
+        query::Without,
         reflect::ReflectResource,
         resource::Resource,
-        system::{Commands, Query, Res, ResMut, command},
-        world::World,
+        system::{Commands, Query, Res, ResMut},
     },
-    gizmos::{self, GizmoAsset, retained::Gizmo},
-    math::{
-        Vec3,
-        primitives::{self, Capsule3d, Cuboid, Line3d},
-    },
-    mesh::{Indices, Mesh, Mesh3d, PrimitiveTopology},
-    pbr::{MeshMaterial3d, StandardMaterial, wireframe::WireframeConfig},
-    platform::collections::HashSet,
+    log::{Level, tracing::span},
+    math::primitives::Rectangle,
+    mesh::{Mesh, Mesh3d},
+    pbr::{MeshMaterial3d, StandardMaterial},
     reflect::Reflect,
-    render::{render_resource::Buffer, renderer::RenderDevice, storage::ShaderStorageBuffer},
-    state::commands,
-    tasks::{AsyncComputeTaskPool, Task, TaskPool, futures_lite::future},
-    transform::components::Transform,
+    tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
     utils::default,
 };
+
+pub mod greedy_mesh_builder;
 pub mod mesh_builder;
-pub mod simple_mesh_builder;
 use crate::{
     asset_collection::{AssetCollection, AssetRef, InsertAsset},
     chunk::{
-        mesh_builder::{ChunkMatrix, Direction, MeshBuilder, VoxelMesh},
-        overlapping_mesh_builder::OverlappingMeshBuilder,
+        greedy_mesh_builder::GreedyMeshBuilder,
+        mesh_builder::{ChunkMatrix, MeshBuilder, VoxelMesh},
     },
-    generator::{self, Generator},
-    lib::vector_3::Vector3,
-    transform::Translation,
+    generator::Generator,
+    utils::vector_3::Vector3,
 };
-
-mod overlapping_mesh_builder;
 
 struct ChunkMaterialAsset;
 
@@ -69,19 +51,32 @@ impl AssetRef for ChunkMaterialAsset {
     }
 }
 
+struct ChunkMeshAsset;
+
+impl AssetRef for ChunkMeshAsset {
+    type Output = Mesh;
+
+    fn get() -> Self::Output {
+        Rectangle::default().into()
+    }
+}
+
 pub struct AirBlock;
 
 pub struct StoneBlock;
 
-#[derive(Reflect, Clone)]
+#[derive(Reflect, Clone, Debug)]
 pub struct BlockProperties {
     is_solid: bool,
 }
 
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
+pub struct TextureIndex(u16);
+
+#[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
 pub struct BlockId(u16);
 
-#[derive(Resource, Reflect, Clone)]
+#[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct BlockMap {
     type_to_id: HashMap<TypeId, (u16, BlockProperties)>,
@@ -137,14 +132,6 @@ pub struct Chunk {
     pub pos: Vector3<i128>,
 }
 
-impl Chunk {
-    pub fn new(x: i128, y: i128, z: i128) -> Self {
-        Chunk {
-            pos: Vector3 { x, y, z },
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct ChunkData {
     data: [u16; CHUNK_CAPACITY],
@@ -157,6 +144,20 @@ impl ChunkData {
         let z = z as usize;
 
         x + y * CHUNK_HEIGHT + z * CHUNK_HEIGHT * CHUNK_HEIGHT
+    }
+
+    /// returns `true` if all blocks in chunk are the same
+    #[tracing::instrument(skip_all)]
+    pub fn is_filled(&self) -> bool {
+        let init_id = self.data[0];
+
+        for id in self.data {
+            if id != init_id {
+                return false;
+            }
+        }
+
+        true
     }
 
     pub fn filled(get_block: impl Fn(u8, u8, u8) -> BlockId) -> Self {
@@ -176,49 +177,12 @@ impl ChunkData {
     }
 
     pub fn get_block(&self, x: u8, y: u8, z: u8) -> BlockId {
+        span!(Level::TRACE, "is_filled");
         BlockId(self.data[Self::index(x, y, z)])
     }
 
-    pub fn slice_x(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
-        let x = shift;
-        let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
-        let mut idx = 0;
-
-        for z in 0..CHUNK_HEIGHT as u8 {
-            for y in 0..CHUNK_HEIGHT as u8 {
-                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
-                idx += 1;
-            }
-        }
-        slice
-    }
-
-    pub fn slice_y(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
-        let y = shift;
-        let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
-        let mut idx = 0;
-
-        for z in 0..CHUNK_HEIGHT as u8 {
-            for x in 0..CHUNK_HEIGHT as u8 {
-                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
-                idx += 1;
-            }
-        }
-        slice
-    }
-
-    pub fn slice_z(&self, shift: u8) -> [BlockId; CHUNK_HEIGHT * CHUNK_HEIGHT] {
-        let z = shift;
-        let mut slice = [BlockId(0); CHUNK_HEIGHT * CHUNK_HEIGHT];
-        let mut idx = 0;
-
-        for y in 0..CHUNK_HEIGHT as u8 {
-            for x in 0..CHUNK_HEIGHT as u8 {
-                slice[idx] = BlockId(self.data[Self::index(x, y, z)]);
-                idx += 1;
-            }
-        }
-        slice
+    pub fn try_get_block(&self, x: u8, y: u8, z: u8) -> Option<BlockId> {
+        Some(BlockId(*self.data.get(Self::index(x, y, z))?))
     }
 }
 
@@ -249,11 +213,12 @@ impl Plugin for ChunkPlugin {
                 .register::<AirBlock>(BlockProperties { is_solid: false })
                 .register::<StoneBlock>(BlockProperties { is_solid: true }),
         )
+        .insert_asset::<ChunkMaterialAsset>()
+        .insert_asset::<ChunkMeshAsset>()
         .add_systems(
             FixedFirst,
             (start_mesh_generating, complete_mesh_generating),
-        )
-        .insert_asset::<ChunkMaterialAsset>();
+        );
     }
 }
 
@@ -263,14 +228,7 @@ fn start_mesh_generating(
     mut generated_chunk_q: Query<&mut ChunkGenerationReady>,
     generator: Res<Generator>,
     block_map: Res<BlockMap>,
-    pending_chunks_q: Query<(), With<ChunkMeshingPending>>,
 ) {
-    let mut task_count = pending_chunks_q.count();
-
-    if task_count >= 20 {
-        return;
-    }
-
     let data = generator.priority.iter().flatten().filter_map(|entity| {
         let (entity, chunk) = chunk_q.get(*entity).ok()?;
 
@@ -326,26 +284,20 @@ fn start_mesh_generating(
                 neg_z: &data[6].1,
             };
 
-            (OverlappingMeshBuilder.build_mesh(&block_map, matrix), data)
+            (GreedyMeshBuilder.build_mesh(&block_map, matrix), data)
         });
 
         commands
             .entity(target)
             .try_insert(ChunkMeshingPending(task));
-
-        if task_count >= 20 {
-            return;
-        }
-
-        task_count += 1;
     }
 }
 
 fn complete_mesh_generating(
     mut commands: Commands,
     chunk_q: Query<(Entity, &mut ChunkMeshingPending)>,
-    mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<AssetCollection<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for (entity, mut meshing) in chunk_q {
         let Some((mesh, data)) = future::block_on(future::poll_once(&mut meshing.0)) else {

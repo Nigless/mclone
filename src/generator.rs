@@ -1,7 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use bevy::{
-    app::{App, FixedFirst, Plugin, PostStartup, Startup},
+    app::{App, FixedFirst, Plugin},
     ecs::{
         entity::Entity,
         query::{With, Without},
@@ -9,24 +9,23 @@ use bevy::{
         resource::Resource,
         system::{Commands, Query, Res, ResMut},
     },
-    math::Vec3,
     reflect::Reflect,
-    tasks::{AsyncComputeTaskPool, TaskPool, futures_lite::future},
+    tasks::{AsyncComputeTaskPool, futures_lite::future},
     utils::default,
 };
 use noise::{NoiseFn, Perlin};
 
 use crate::{
     chunk::{
-        AirBlock, BlockMap, CHUNK_HEIGHT, Chunk, ChunkData, ChunkGenerationPending,
-        ChunkGenerationReady, ChunkMeshingPending, StoneBlock,
+        AirBlock, BlockId, BlockMap, CHUNK_HEIGHT, Chunk, ChunkData, ChunkGenerationPending,
+        ChunkGenerationReady, StoneBlock,
     },
-    lib::{big_fixed::BigFixed, vector_3::Vector3},
     main_camera::MainCamera,
     transform::Translation,
+    utils::{big_fixed::BigFixed, vector_3::Vector3},
 };
 
-#[derive(Resource, Reflect, Clone)]
+#[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct Generator {
     #[reflect(ignore)]
@@ -37,10 +36,12 @@ pub struct Generator {
 }
 
 impl Generator {
+    #[tracing::instrument(skip_all)]
     fn clear_priority(&mut self) {
-        self.priority = vec![default(); 10];
+        self.priority = vec![default(); 100];
     }
 
+    #[tracing::instrument(skip_all)]
     pub fn generate(
         &self,
         chunk_x: i128,
@@ -49,9 +50,9 @@ impl Generator {
         map: &BlockMap,
     ) -> ChunkData {
         let chunk = ChunkData::filled(|x, y, z| {
-            let x = chunk_x * CHUNK_HEIGHT as i128 + x as i128;
-            let y = chunk_y * CHUNK_HEIGHT as i128 + y as i128;
-            let z = chunk_z * CHUNK_HEIGHT as i128 + z as i128;
+            let x = chunk_x * CHUNK_HEIGHT as i128 + x as i128 - (CHUNK_HEIGHT as i128 / 2);
+            let y = chunk_y * CHUNK_HEIGHT as i128 + y as i128 - (CHUNK_HEIGHT as i128 / 2);
+            let z = chunk_z * CHUNK_HEIGHT as i128 + z as i128 - (CHUNK_HEIGHT as i128 / 2);
 
             let scale = 0.02;
 
@@ -69,6 +70,26 @@ impl Generator {
         chunk
     }
 
+    fn sphere(x: i128, y: i128, z: i128, map: &BlockMap) -> BlockId {
+        let radius = 50;
+
+        if x * x + y * y + z * z <= radius * radius {
+            return map.get_id::<StoneBlock>().unwrap();
+        } else {
+            return map.get_id::<AirBlock>().unwrap();
+        }
+    }
+
+    fn cube(x: i128, y: i128, z: i128, map: &BlockMap) -> BlockId {
+        let size = 2;
+
+        if x.abs() <= size && y.abs() <= size && z.abs() <= size {
+            return map.get_id::<StoneBlock>().unwrap();
+        } else {
+            return map.get_id::<AirBlock>().unwrap();
+        }
+    }
+
     pub fn get_chunk(&self, x: i128, y: i128, z: i128) -> Option<Entity> {
         self.chunks.get(&Vector3 { x, y, z }).cloned()
     }
@@ -79,7 +100,7 @@ impl Default for Generator {
         Self {
             noise: default(),
             chunks: default(),
-            priority: vec![default(); 10],
+            priority: vec![default(); 100],
             priority_step: 2,
         }
     }
@@ -213,10 +234,6 @@ fn start_generating(
 ) {
     let mut task_count = pending_chunks_q.count();
 
-    if task_count >= 20 {
-        return;
-    }
-
     let pool = AsyncComputeTaskPool::get();
 
     for (entity, chunk) in generator
@@ -243,6 +260,7 @@ fn start_generating(
         commands
             .entity(entity)
             .try_insert(ChunkGenerationPending(task));
+
         task_count += 1;
     }
 }

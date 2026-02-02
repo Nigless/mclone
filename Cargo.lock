@@ -3336,6 +3336,8 @@ dependencies = [
  "noise",
  "num-bigint",
  "num-traits",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

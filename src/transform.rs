@@ -1,27 +1,17 @@
-use core::fmt;
-use std::cmp::Ordering;
-use std::fmt::{Debug, Display, Formatter};
-use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
-use std::str::FromStr;
+use std::fmt::Debug;
 
 use bevy::prelude::*;
-use bevy::render::renderer::render_system;
-use bevy::render::sync_world::RenderEntity;
-use bevy::render::{Extract, Render, RenderApp, RenderSystems};
-use bevy::state::commands;
 use bevy::{
     app::Plugin,
     ecs::component::Component,
     math::{Quat, Vec3},
 };
-use num_bigint::{BigInt, BigUint, ToBigInt};
-use num_traits::{ConstZero, Float, Signed, ToPrimitive};
 
-use crate::interpolated::{RegisterInterpolatable, interpolate};
-use crate::lib::big_fixed::BigFixed;
-use crate::lib::traits::Lerp;
-use crate::lib::vector_3::Vector3;
+use crate::interpolated::RegisterInterpolatable;
 use crate::main_camera::MainCamera;
+use crate::utils::big_fixed::BigFixed;
+use crate::utils::traits::Lerp;
+use crate::utils::vector_3::Vector3;
 
 #[derive(Component, Clone, Debug)]
 pub struct Translation {
@@ -90,49 +80,64 @@ impl Plugin for TransformPlugin {
     fn build(&self, app: &mut App) {
         app.register_interpolatable::<Translation>()
             .register_interpolatable::<Rotation>()
-            .add_systems(Last, convert_transform);
+            .add_systems(Last, (convert_translation, convert_rotation, convert_scale));
     }
 }
 
-fn convert_transform(
+fn convert_translation(
     mut commands: Commands,
     main_camera: Res<MainCamera>,
-    camera_q: Query<(Entity, &Translation, &Rotation)>,
-    object_q: Query<(Entity, &Translation), Without<Camera>>,
+    object_q: Query<(Entity, &Translation, Option<&GlobalTransform>)>,
 ) {
-    let main_camera = camera_q.get(main_camera.get());
-
-    let Ok((camera_entity, camera_translation, camera_rotation)) = main_camera else {
+    let Ok((_, camera_translation, _)) = object_q.get(main_camera.get()) else {
         return;
     };
 
-    commands
-        .entity(camera_entity)
-        .insert(GlobalTransform::from(Transform {
-            rotation: camera_rotation.value,
-            ..Default::default()
-        }));
-
-    for (object_entity, object_translation) in object_q.iter() {
+    for (entity, object_translation, transform) in object_q.iter() {
         let position = &object_translation.value - &camera_translation.value;
 
-        if position.x.abs() > f32::MAX.into() {
-            continue;
-        }
-
-        if position.y.abs() > f32::MAX.into() {
-            continue;
-        }
-
-        if position.z.abs() > f32::MAX.into() {
-            continue;
-        }
-
         commands
-            .entity(object_entity)
+            .entity(entity)
             .try_insert(GlobalTransform::from(Transform {
                 translation: Vec3::from(position),
+                rotation: transform.map(|t| t.rotation()).unwrap_or_default(),
+                scale: transform.map(|t| t.scale()).unwrap_or_default(),
                 ..Default::default()
-            }));
+            }))
+            .try_remove::<Transform>();
+    }
+}
+
+fn convert_rotation(
+    mut commands: Commands,
+    object_q: Query<(Entity, &Rotation, Option<&GlobalTransform>), Changed<Rotation>>,
+) {
+    for (entity, rotation, transform) in object_q.iter() {
+        commands
+            .entity(entity)
+            .try_insert(GlobalTransform::from(Transform {
+                translation: transform.map(|t| t.translation()).unwrap_or_default(),
+                rotation: rotation.value,
+                scale: transform.map(|t| t.scale()).unwrap_or_default(),
+                ..Default::default()
+            }))
+            .try_remove::<Transform>();
+    }
+}
+
+fn convert_scale(
+    mut commands: Commands,
+    object_q: Query<(Entity, &Scale, Option<&GlobalTransform>), Changed<Scale>>,
+) {
+    for (entity, scale, transform) in object_q.iter() {
+        commands
+            .entity(entity)
+            .try_insert(GlobalTransform::from(Transform {
+                translation: transform.map(|t| t.translation()).unwrap_or_default(),
+                rotation: transform.map(|t| t.rotation()).unwrap_or_default(),
+                scale: scale.value,
+                ..Default::default()
+            }))
+            .try_remove::<Transform>();
     }
 }

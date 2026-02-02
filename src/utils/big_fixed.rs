@@ -6,9 +6,9 @@ use std::{
 };
 
 use num_bigint::BigInt;
-use num_traits::{Float, Signed, ToPrimitive};
+use num_traits::{Signed, ToPrimitive};
 
-use crate::lib::traits::{Lerp, Sqrt};
+use crate::utils::traits::{Lerp, Sqrt};
 
 const SCALE_FACTOR: u32 = 1_000_000_000;
 

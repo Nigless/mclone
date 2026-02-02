@@ -1,7 +1,6 @@
 use bevy::{
-    app::Plugin,
     camera::Camera3d,
-    ecs::{entity::Entity, resource::Resource, system::EntityCommands, world::World},
+    ecs::{entity::Entity, resource::Resource, system::EntityCommands},
 };
 
 #[derive(Resource)]

@@ -1,10 +1,8 @@
 use bevy::{
     app::{App, Plugin},
-    asset::{
-        Asset, AssetApp, AssetId, Assets, Handle,
-        uuid::{self, Uuid},
-    },
+    asset::{Asset, AssetApp, Assets, Handle},
     ecs::resource::Resource,
+    mesh::Mesh,
     pbr::StandardMaterial,
     platform::collections::HashMap,
     utils::default,
@@ -73,6 +71,7 @@ pub struct AssetCollectionPlugin;
 
 impl Plugin for AssetCollectionPlugin {
     fn build(&self, app: &mut App) {
-        app.register_asset::<StandardMaterial>();
+        app.register_asset::<StandardMaterial>()
+            .register_asset::<Mesh>();
     }
 }

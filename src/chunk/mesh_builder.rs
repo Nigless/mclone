@@ -1,15 +1,12 @@
 use bevy::{
     asset::RenderAssetUsages,
-    ecs::schedule::Chain,
     math::{Vec2, Vec3},
-    mesh::{Indices, Mesh, MeshVertexAttribute, PrimitiveTopology},
+    mesh::{Indices, Mesh, PrimitiveTopology},
     utils::default,
 };
 use noise::Vector2;
 
-use crate::chunk::{
-    self, AirBlock, BlockId, BlockMap, BlockProperties, CHUNK_HEIGHT, Chunk, ChunkData,
-};
+use crate::chunk::{BlockId, BlockMap, CHUNK_HEIGHT, ChunkData, TextureIndex};
 
 #[derive(Debug, Clone)]
 pub struct ChunkMatrix<'a> {
@@ -23,34 +20,59 @@ pub struct ChunkMatrix<'a> {
 }
 
 impl<'a> ChunkMatrix<'a> {
-    pub fn get_block(&self, x: i16, y: i16, z: i16) -> BlockId {
+    #[tracing::instrument(skip_all)]
+    pub fn is_filled(&self) -> bool {
+        let block_id = self.target.get_block(0, 0, 0);
+
+        for chunk in [
+            self.target,
+            self.x,
+            self.neg_x,
+            self.y,
+            self.neg_y,
+            self.z,
+            self.neg_z,
+        ] {
+            if !chunk.is_filled() {
+                return false;
+            };
+
+            if block_id != chunk.get_block(0, 0, 0) {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    pub fn get_block(&self, x: i8, y: i8, z: i8) -> Option<BlockId> {
         let last_block = CHUNK_HEIGHT as u8 - 1;
 
         if x < 0 {
-            return self.neg_x.get_block(last_block, y as u8, z as u8);
+            return self.neg_x.try_get_block(last_block, y as u8, z as u8);
         }
 
         if y < 0 {
-            return self.neg_y.get_block(x as u8, last_block, z as u8);
+            return self.neg_y.try_get_block(x as u8, last_block, z as u8);
         }
 
         if z < 0 {
-            return self.neg_z.get_block(x as u8, y as u8, last_block);
+            return self.neg_z.try_get_block(x as u8, y as u8, last_block);
         }
 
-        if x >= CHUNK_HEIGHT as i16 {
-            return self.x.get_block(0, y as u8, z as u8);
+        if x >= CHUNK_HEIGHT as i8 {
+            return self.x.try_get_block(0, y as u8, z as u8);
         }
 
-        if y >= CHUNK_HEIGHT as i16 {
-            return self.y.get_block(x as u8, 0, z as u8);
+        if y >= CHUNK_HEIGHT as i8 {
+            return self.y.try_get_block(x as u8, 0, z as u8);
         }
 
-        if z >= CHUNK_HEIGHT as i16 {
-            return self.z.get_block(x as u8, y as u8, 0);
+        if z >= CHUNK_HEIGHT as i8 {
+            return self.z.try_get_block(x as u8, y as u8, 0);
         }
 
-        self.target.get_block(x as u8, y as u8, z as u8)
+        self.target.try_get_block(x as u8, y as u8, z as u8)
     }
 }
 
@@ -67,75 +89,25 @@ pub enum Direction {
 
 #[derive(Debug, Clone)]
 pub struct Face {
-    direction: Direction,
-    start: Vector2<u8>,
-    end: Vector2<u8>,
-    shift: u8,
-    indexes: Vec<u8>,
+    pub start: Vector2<u8>,
+    pub end: Vector2<u8>,
+    pub shift: u8,
+    pub texture_index: TextureIndex,
 }
 
 impl Face {
-    fn empty() -> Self {
+    pub fn texture(texture: TextureIndex) -> Self {
         Self {
-            direction: Direction::X,
             shift: default(),
             start: default(),
             end: default(),
-            indexes: default(),
-        }
-    }
-
-    pub fn from_x() -> Self {
-        Self {
-            direction: Direction::X,
-            ..Self::empty()
-        }
-    }
-
-    pub fn from_neg_x() -> Self {
-        Self {
-            direction: Direction::NegX,
-            ..Self::empty()
-        }
-    }
-
-    pub fn from_y() -> Self {
-        Self {
-            direction: Direction::Y,
-            ..Self::empty()
-        }
-    }
-
-    pub fn from_neg_y() -> Self {
-        Self {
-            direction: Direction::NegY,
-            ..Self::empty()
-        }
-    }
-
-    pub fn from_z() -> Self {
-        Self {
-            direction: Direction::Z,
-            ..Self::empty()
-        }
-    }
-
-    pub fn from_neg_z() -> Self {
-        Self {
-            direction: Direction::NegZ,
-            ..Self::empty()
+            texture_index: texture,
         }
     }
 
     pub fn quad(mut self, a: u8, b: u8) -> Self {
         self.start = Vector2::new(a, b);
         self.end = Vector2::new(a, b);
-
-        self
-    }
-
-    pub fn indexes(mut self, indexes: &[u8]) -> Self {
-        self.indexes.extend(indexes);
 
         self
     }
@@ -158,19 +130,6 @@ impl Face {
         self
     }
 
-    pub fn normals(&self) -> [Vec3; 4] {
-        let normal = match self.direction {
-            Direction::X => Vec3::X,
-            Direction::NegX => Vec3::NEG_X,
-            Direction::Y => Vec3::Y,
-            Direction::NegY => Vec3::NEG_Y,
-            Direction::Z => Vec3::Z,
-            Direction::NegZ => Vec3::NEG_Z,
-        };
-
-        [normal, normal, normal, normal]
-    }
-
     pub fn uvs(&self) -> [Vec2; 4] {
         [
             Vec2::new(0.0, 0.0),
@@ -182,51 +141,6 @@ impl Face {
 
     pub fn indices(&self) -> [u32; 6] {
         [0, 1, 2, 1, 2, 3]
-    }
-
-    pub fn positions(&self) -> [Vec3; 4] {
-        let shift = self.shift as f32;
-        let (start_a, start_b) = (self.start.x as f32 - 0.5, self.start.y as f32 - 0.5);
-        let (end_a, end_b) = (self.end.x as f32 + 0.5, self.end.y as f32 + 0.5);
-
-        match self.direction {
-            Direction::X => [
-                Vec3::new(shift + 0.5, start_a, start_b),
-                Vec3::new(shift + 0.5, end_a, start_b),
-                Vec3::new(shift + 0.5, end_a, end_b),
-                Vec3::new(shift + 0.5, start_a, end_b),
-            ],
-            Direction::NegX => [
-                Vec3::new(shift - 0.5, start_a, start_b),
-                Vec3::new(shift - 0.5, start_a, end_b),
-                Vec3::new(shift - 0.5, end_a, end_b),
-                Vec3::new(shift - 0.5, end_a, start_b),
-            ],
-            Direction::Y => [
-                Vec3::new(start_a, shift + 0.5, start_b),
-                Vec3::new(start_a, shift + 0.5, end_b),
-                Vec3::new(end_a, shift + 0.5, end_b),
-                Vec3::new(end_a, shift + 0.5, start_b),
-            ],
-            Direction::NegY => [
-                Vec3::new(start_a, shift - 0.5, start_b),
-                Vec3::new(end_a, shift - 0.5, start_b),
-                Vec3::new(end_a, shift - 0.5, end_b),
-                Vec3::new(start_a, shift - 0.5, end_b),
-            ],
-            Direction::Z => [
-                Vec3::new(start_a, start_b, shift + 0.5),
-                Vec3::new(end_a, start_b, shift + 0.5),
-                Vec3::new(end_a, end_b, shift + 0.5),
-                Vec3::new(start_a, end_b, shift + 0.5),
-            ],
-            Direction::NegZ => [
-                Vec3::new(start_a, start_b, shift - 0.5),
-                Vec3::new(start_a, end_b, shift - 0.5),
-                Vec3::new(end_a, end_b, shift - 0.5),
-                Vec3::new(end_a, start_b, shift - 0.5),
-            ],
-        }
     }
 }
 
@@ -252,44 +166,88 @@ impl VoxelMesh {
         }
     }
 
-    fn faces(&self) -> Vec<Face> {
+    fn faces(&self) -> Vec<(Direction, &Vec<Face>)> {
         let mut result = Vec::new();
-        result.extend(self.x.clone());
-        result.extend(self.neg_x.clone());
-        result.extend(self.y.clone());
-        result.extend(self.neg_y.clone());
-        result.extend(self.z.clone());
-        result.extend(self.neg_z.clone());
+        result.push((Direction::X, &self.x));
+        result.push((Direction::NegX, &self.neg_x));
+        result.push((Direction::Y, &self.y));
+        result.push((Direction::NegY, &self.neg_y));
+        result.push((Direction::Z, &self.z));
+        result.push((Direction::NegZ, &self.neg_z));
 
         return result;
-    }
-
-    pub fn push(&mut self, face: Face) {
-        match face.direction {
-            Direction::X => self.x.push(face),
-            Direction::NegX => self.neg_x.push(face),
-            Direction::Y => self.y.push(face),
-            Direction::NegY => self.neg_y.push(face),
-            Direction::Z => self.z.push(face),
-            Direction::NegZ => self.neg_z.push(face),
-        }
     }
 }
 
 impl From<VoxelMesh> for Mesh {
     fn from(value: VoxelMesh) -> Self {
-        let faces = value.faces();
+        let directions = value.faces();
+        let faces_count: usize = directions.iter().map(|(_, faces)| faces.len()).sum();
 
-        let mut positions: Vec<Vec3> = Vec::with_capacity(faces.len() * 4);
-        let mut normals: Vec<Vec3> = Vec::with_capacity(faces.len() * 4);
-        let mut indices: Vec<u32> = Vec::with_capacity(faces.len() * 6);
+        let mut positions: Vec<Vec3> = Vec::with_capacity(faces_count * 4);
+        let mut normals: Vec<Vec3> = Vec::with_capacity(faces_count * 4);
+        let mut indices: Vec<u32> = Vec::with_capacity(faces_count * 6);
 
-        for face in &faces {
-            let base = positions.len() as u32;
+        for (direction, faces) in directions {
+            for face in faces {
+                let base = positions.len() as u32;
 
-            positions.extend_from_slice(&face.positions());
-            normals.extend_from_slice(&face.normals());
-            indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+                let shift = face.shift as f32;
+                let (start_a, start_b) = (face.start.x as f32 - 0.5, face.start.y as f32 - 0.5);
+                let (end_a, end_b) = (face.end.x as f32 + 0.5, face.end.y as f32 + 0.5);
+
+                let face_positions = match direction {
+                    Direction::X => [
+                        Vec3::new(shift + 0.5, start_a, start_b),
+                        Vec3::new(shift + 0.5, end_a, start_b),
+                        Vec3::new(shift + 0.5, end_a, end_b),
+                        Vec3::new(shift + 0.5, start_a, end_b),
+                    ],
+                    Direction::NegX => [
+                        Vec3::new(shift - 0.5, start_a, start_b),
+                        Vec3::new(shift - 0.5, start_a, end_b),
+                        Vec3::new(shift - 0.5, end_a, end_b),
+                        Vec3::new(shift - 0.5, end_a, start_b),
+                    ],
+                    Direction::Y => [
+                        Vec3::new(start_a, shift + 0.5, start_b),
+                        Vec3::new(start_a, shift + 0.5, end_b),
+                        Vec3::new(end_a, shift + 0.5, end_b),
+                        Vec3::new(end_a, shift + 0.5, start_b),
+                    ],
+                    Direction::NegY => [
+                        Vec3::new(start_a, shift - 0.5, start_b),
+                        Vec3::new(end_a, shift - 0.5, start_b),
+                        Vec3::new(end_a, shift - 0.5, end_b),
+                        Vec3::new(start_a, shift - 0.5, end_b),
+                    ],
+                    Direction::Z => [
+                        Vec3::new(start_a, start_b, shift + 0.5),
+                        Vec3::new(end_a, start_b, shift + 0.5),
+                        Vec3::new(end_a, end_b, shift + 0.5),
+                        Vec3::new(start_a, end_b, shift + 0.5),
+                    ],
+                    Direction::NegZ => [
+                        Vec3::new(start_a, start_b, shift - 0.5),
+                        Vec3::new(start_a, end_b, shift - 0.5),
+                        Vec3::new(end_a, end_b, shift - 0.5),
+                        Vec3::new(end_a, start_b, shift - 0.5),
+                    ],
+                };
+
+                let face_normals = match direction {
+                    Direction::X => Vec3::X,
+                    Direction::NegX => Vec3::NEG_X,
+                    Direction::Y => Vec3::Y,
+                    Direction::NegY => Vec3::NEG_Y,
+                    Direction::Z => Vec3::Z,
+                    Direction::NegZ => Vec3::NEG_Z,
+                };
+
+                positions.extend_from_slice(&face_positions);
+                normals.extend_from_slice(&[face_normals; 4]);
+                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            }
         }
 
         let mut mesh = Mesh::new(

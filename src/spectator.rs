@@ -1,22 +1,19 @@
 use std::{collections::HashMap, f32::consts};
 
 use bevy::{
-    app::{App, First, FixedFirst, FixedPreUpdate, Plugin, PreUpdate},
+    app::{App, First, FixedPreUpdate, Plugin, PreUpdate, Update},
     camera::Camera3d,
     ecs::{
         component::Component,
         entity::Entity,
-        event::{EventReader, Trigger},
-        lifecycle::Add,
         message::MessageReader,
-        observer::On,
         query::Added,
         resource::Resource,
+        schedule::IntoScheduleConfigs,
         system::{Commands, Query, Res, ResMut},
     },
     input::{ButtonInput, keyboard::KeyCode, mouse::MouseMotion},
     math::{Quat, Vec2, Vec3},
-    transform::commands,
 };
 
 use crate::{
@@ -81,30 +78,27 @@ impl Plugin for SpectatorPlugin {
         app.insert_resource(SpectatorBindings::default())
             .insert_resource(SpectatorInput::default());
 
-        app.add_systems(PreUpdate, (rotate_spectator, update_input))
-            .add_systems(FixedPreUpdate, move_spectator)
-            .add_observer(spawn_spectator);
+        app.add_systems(First, resolve_spectator)
+            .add_systems(PreUpdate, update_input)
+            .add_systems(Update, rotate_spectator)
+            .add_systems(
+                FixedPreUpdate,
+                move_spectator.run_if(SpectatorInput::is_moving),
+            );
     }
 }
 
-fn spawn_spectator(
-    trigger: On<Add, Spectator>,
+fn resolve_spectator(
     mut commands: Commands,
-    spectator_q: Query<Option<&Translation>>,
+    spectator_q: Query<(Entity, Option<&Translation>), Added<Spectator>>,
 ) {
-    let entity = trigger.entity;
-
-    let Ok(translation) = spectator_q.get(entity) else {
-        return;
-    };
-
-    let translation = translation.cloned().unwrap_or_default();
-
-    commands.entity(entity).insert_if_new((
-        Camera3d::default(),
-        Interpolated::new(translation).with_speed(1.0 / 60.0),
-        Rotation::default(),
-    ));
+    for (entity, translation) in spectator_q {
+        commands.entity(entity).insert_if_new((
+            Camera3d::default(),
+            Interpolated::new(translation.cloned().unwrap_or_default()).with_speed(1.0 / 60.0),
+            Rotation::default(),
+        ));
+    }
 }
 
 fn update_input(
