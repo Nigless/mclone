@@ -1,224 +1,86 @@
-use std::{any::TypeId, collections::HashMap};
-
 use bevy::{
     app::{App, FixedFirst, Plugin},
     asset::Assets,
-    camera::visibility::Visibility,
-    color::{Color, Srgba},
     ecs::{
-        component::Component,
         entity::Entity,
-        name::Name,
         query::Without,
-        reflect::ReflectResource,
-        resource::Resource,
         system::{Commands, Query, Res, ResMut},
     },
-    log::{Level, tracing::span},
-    math::primitives::Rectangle,
     mesh::{Mesh, Mesh3d},
-    pbr::{MeshMaterial3d, StandardMaterial},
+    pbr::MeshMaterial3d,
     reflect::Reflect,
-    tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
-    utils::default,
+    tasks::{AsyncComputeTaskPool, futures_lite::future},
 };
 
+pub mod block_map;
+pub mod chunk_data;
+pub mod components;
 pub mod greedy_mesh_builder;
 pub mod mesh_builder;
+pub mod texture_map;
 use crate::{
-    asset_collection::{AssetCollection, AssetRef, InsertAsset},
+    asset_collection::AssetCollection,
     chunk::{
+        block_map::{
+            Block, BlockMap, BlockMapPlugin, BlockProperties, BlockResolver, RegisterBlock,
+        },
+        components::{Chunk, ChunkGenerationReady, ChunkMeshingPending, ChunkMeshingReady},
         greedy_mesh_builder::GreedyMeshBuilder,
-        mesh_builder::{ChunkMatrix, MeshBuilder, VoxelMesh},
+        mesh_builder::{ChunkMatrix, MeshBuilder},
+        texture_map::{ChunkMaterial, ChunkMaterialAsset},
     },
     generator::Generator,
     utils::vector_3::Vector3,
 };
 
-struct ChunkMaterialAsset;
+pub struct AirBlock;
 
-impl AssetRef for ChunkMaterialAsset {
-    type Output = StandardMaterial;
-
-    fn get() -> Self::Output {
-        StandardMaterial {
-            base_color: Color::Srgba(Srgba::rgb(0.8, 0.8, 0.8)),
-            perceptual_roughness: 0.0,
-            ior: 0.0,
-            reflectance: 0.0,
-            ..Default::default()
+impl Block for AirBlock {
+    fn props(_: BlockResolver) -> BlockProperties {
+        BlockProperties {
+            is_solid: false,
+            texture: None,
         }
     }
 }
 
-struct ChunkMeshAsset;
+pub struct DirtBlock;
 
-impl AssetRef for ChunkMeshAsset {
-    type Output = Mesh;
-
-    fn get() -> Self::Output {
-        Rectangle::default().into()
+impl Block for DirtBlock {
+    fn props(mut rsv: BlockResolver) -> BlockProperties {
+        BlockProperties {
+            is_solid: true,
+            texture: Some(rsv.load_texture("dirt.png")),
+        }
     }
 }
-
-pub struct AirBlock;
 
 pub struct StoneBlock;
 
-#[derive(Reflect, Clone, Debug)]
-pub struct BlockProperties {
-    is_solid: bool,
-}
-
-#[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
-pub struct TextureIndex(u16);
-
-#[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]
-pub struct BlockId(u16);
-
-#[derive(Resource, Reflect, Clone, Debug)]
-#[reflect(Resource)]
-pub struct BlockMap {
-    type_to_id: HashMap<TypeId, (u16, BlockProperties)>,
-    id_to_type: HashMap<u16, TypeId>,
-}
-
-impl BlockMap {
-    fn new() -> Self {
-        BlockMap {
-            type_to_id: default(),
-            id_to_type: default(),
+impl Block for StoneBlock {
+    fn props(mut rsv: BlockResolver) -> BlockProperties {
+        BlockProperties {
+            is_solid: true,
+            texture: Some(rsv.load_texture("stone.png")),
         }
     }
-
-    fn register<T: 'static>(mut self, props: BlockProperties) -> Self {
-        let id = self.type_to_id.len() as u16;
-
-        self.type_to_id.insert(TypeId::of::<T>(), (id, props));
-
-        self.id_to_type.insert(id, TypeId::of::<T>());
-
-        self
-    }
-
-    pub fn get_id<T: 'static>(&self) -> Option<BlockId> {
-        self.type_to_id
-            .get(&TypeId::of::<T>())
-            .map(|id| BlockId(id.0))
-    }
-
-    pub fn get_properties<T: 'static>(&self) -> Option<&BlockProperties> {
-        self.type_to_id
-            .get(&TypeId::of::<T>())
-            .map(|(_, props)| props)
-    }
-
-    pub fn get_properties_by_id(&self, id: BlockId) -> Option<&BlockProperties> {
-        let Some(type_id) = self.id_to_type.get(&id.0) else {
-            return None;
-        };
-
-        self.type_to_id.get(type_id).map(|(_, props)| props)
-    }
 }
 
-pub const CHUNK_HEIGHT: usize = 32;
-pub const CHUNK_CAPACITY: usize = CHUNK_HEIGHT * CHUNK_HEIGHT * CHUNK_HEIGHT;
-
-#[derive(Component, Clone, Reflect, Debug)]
-#[require(Name::new("chunk"))]
-#[require(Visibility)]
-pub struct Chunk {
-    pub pos: Vector3<i128>,
-}
-
-#[derive(Debug)]
-pub struct ChunkData {
-    data: [u16; CHUNK_CAPACITY],
-}
-
-impl ChunkData {
-    fn index(x: u8, y: u8, z: u8) -> usize {
-        let x = x as usize;
-        let y = y as usize;
-        let z = z as usize;
-
-        x + y * CHUNK_HEIGHT + z * CHUNK_HEIGHT * CHUNK_HEIGHT
-    }
-
-    /// returns `true` if all blocks in chunk are the same
-    #[tracing::instrument(skip_all)]
-    pub fn is_filled(&self) -> bool {
-        let init_id = self.data[0];
-
-        for id in self.data {
-            if id != init_id {
-                return false;
-            }
-        }
-
-        true
-    }
-
-    pub fn filled(get_block: impl Fn(u8, u8, u8) -> BlockId) -> Self {
-        let mut chunk = ChunkData {
-            data: [0; CHUNK_CAPACITY],
-        };
-
-        for x in 0..CHUNK_HEIGHT as u8 {
-            for y in 0..CHUNK_HEIGHT as u8 {
-                for z in 0..CHUNK_HEIGHT as u8 {
-                    chunk.data[Self::index(x, y, z)] = get_block(x, y, z).0;
-                }
-            }
-        }
-
-        chunk
-    }
-
-    pub fn get_block(&self, x: u8, y: u8, z: u8) -> BlockId {
-        span!(Level::TRACE, "is_filled");
-        BlockId(self.data[Self::index(x, y, z)])
-    }
-
-    pub fn try_get_block(&self, x: u8, y: u8, z: u8) -> Option<BlockId> {
-        Some(BlockId(*self.data.get(Self::index(x, y, z))?))
-    }
-}
-
-#[derive(Component)]
-pub struct ChunkGenerationPending(pub Task<ChunkData>);
-
-#[derive(Component)]
-pub struct ChunkGenerationReady(Option<ChunkData>);
-
-impl ChunkGenerationReady {
-    pub fn new(data: ChunkData) -> Self {
-        Self(Some(data))
-    }
-}
-
-#[derive(Component)]
-pub struct ChunkMeshingPending(pub Task<(VoxelMesh, Vec<(Entity, ChunkData)>)>);
-
-#[derive(Component)]
-pub struct ChunkMeshingReady(VoxelMesh);
+#[derive(Hash, Eq, PartialEq, Clone, Copy, Debug, Reflect)]
+pub struct TextureId(u16);
 
 pub struct ChunkPlugin;
 
 impl Plugin for ChunkPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(
-            BlockMap::new()
-                .register::<AirBlock>(BlockProperties { is_solid: false })
-                .register::<StoneBlock>(BlockProperties { is_solid: true }),
-        )
-        .insert_asset::<ChunkMaterialAsset>()
-        .insert_asset::<ChunkMeshAsset>()
-        .add_systems(
-            FixedFirst,
-            (start_mesh_generating, complete_mesh_generating),
-        );
+        app.add_plugins(BlockMapPlugin)
+            .register_block::<AirBlock>()
+            .register_block::<StoneBlock>()
+            .register_block::<DirtBlock>()
+            .add_systems(
+                FixedFirst,
+                (start_mesh_generating, complete_mesh_generating),
+            );
     }
 }
 
@@ -296,7 +158,7 @@ fn start_mesh_generating(
 fn complete_mesh_generating(
     mut commands: Commands,
     chunk_q: Query<(Entity, &mut ChunkMeshingPending)>,
-    materials: Res<AssetCollection<StandardMaterial>>,
+    materials: Res<AssetCollection<ChunkMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for (entity, mut meshing) in chunk_q {

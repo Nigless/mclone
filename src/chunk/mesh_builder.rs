@@ -6,7 +6,12 @@ use bevy::{
 };
 use noise::Vector2;
 
-use crate::chunk::{BlockId, BlockMap, CHUNK_HEIGHT, ChunkData, TextureIndex};
+use crate::chunk::{
+    BlockMap, TextureId,
+    block_map::BlockId,
+    chunk_data::{CHUNK_HEIGHT, ChunkData},
+    texture_map::ChunkMaterial,
+};
 
 #[derive(Debug, Clone)]
 pub struct ChunkMatrix<'a> {
@@ -92,16 +97,16 @@ pub struct Face {
     pub start: Vector2<u8>,
     pub end: Vector2<u8>,
     pub shift: u8,
-    pub texture_index: TextureIndex,
+    pub texture_id: TextureId,
 }
 
 impl Face {
-    pub fn texture(texture: TextureIndex) -> Self {
+    pub fn texture(texture: TextureId) -> Self {
         Self {
             shift: default(),
             start: default(),
             end: default(),
-            texture_index: texture,
+            texture_id: texture,
         }
     }
 
@@ -131,11 +136,14 @@ impl Face {
     }
 
     pub fn uvs(&self) -> [Vec2; 4] {
+        let width = (self.end.x - self.start.x + 1) as f32;
+        let height = (self.end.y - self.start.y + 1) as f32;
+
         [
+            Vec2::new(width, 0.0),
             Vec2::new(0.0, 0.0),
-            Vec2::new(1.0, 0.0),
-            Vec2::new(1.0, 1.0),
-            Vec2::new(0.0, 1.0),
+            Vec2::new(0.0, height),
+            Vec2::new(width, height),
         ]
     }
 
@@ -185,7 +193,8 @@ impl From<VoxelMesh> for Mesh {
         let faces_count: usize = directions.iter().map(|(_, faces)| faces.len()).sum();
 
         let mut positions: Vec<Vec3> = Vec::with_capacity(faces_count * 4);
-        let mut normals: Vec<Vec3> = Vec::with_capacity(faces_count * 4);
+        let mut uvs: Vec<Vec2> = Vec::with_capacity(faces_count * 4);
+        let mut indexes: Vec<u32> = Vec::with_capacity(faces_count * 4);
         let mut indices: Vec<u32> = Vec::with_capacity(faces_count * 6);
 
         for (direction, faces) in directions {
@@ -198,54 +207,46 @@ impl From<VoxelMesh> for Mesh {
 
                 let face_positions = match direction {
                     Direction::X => [
-                        Vec3::new(shift + 0.5, start_a, start_b),
-                        Vec3::new(shift + 0.5, end_a, start_b),
-                        Vec3::new(shift + 0.5, end_a, end_b),
-                        Vec3::new(shift + 0.5, start_a, end_b),
+                        Vec3::new(shift + 0.5, end_b, start_a),
+                        Vec3::new(shift + 0.5, end_b, end_a),
+                        Vec3::new(shift + 0.5, start_b, end_a),
+                        Vec3::new(shift + 0.5, start_b, start_a),
                     ],
                     Direction::NegX => [
-                        Vec3::new(shift - 0.5, start_a, start_b),
-                        Vec3::new(shift - 0.5, start_a, end_b),
-                        Vec3::new(shift - 0.5, end_a, end_b),
-                        Vec3::new(shift - 0.5, end_a, start_b),
+                        Vec3::new(shift - 0.5, end_b, end_a),
+                        Vec3::new(shift - 0.5, end_b, start_a),
+                        Vec3::new(shift - 0.5, start_b, start_a),
+                        Vec3::new(shift - 0.5, start_b, end_a),
                     ],
                     Direction::Y => [
-                        Vec3::new(start_a, shift + 0.5, start_b),
-                        Vec3::new(start_a, shift + 0.5, end_b),
-                        Vec3::new(end_a, shift + 0.5, end_b),
-                        Vec3::new(end_a, shift + 0.5, start_b),
+                        Vec3::new(start_b, shift + 0.5, start_a),
+                        Vec3::new(start_b, shift + 0.5, end_a),
+                        Vec3::new(end_b, shift + 0.5, end_a),
+                        Vec3::new(end_b, shift + 0.5, start_a),
                     ],
                     Direction::NegY => [
-                        Vec3::new(start_a, shift - 0.5, start_b),
-                        Vec3::new(end_a, shift - 0.5, start_b),
-                        Vec3::new(end_a, shift - 0.5, end_b),
-                        Vec3::new(start_a, shift - 0.5, end_b),
+                        Vec3::new(end_b, shift - 0.5, start_a),
+                        Vec3::new(end_b, shift - 0.5, end_a),
+                        Vec3::new(start_b, shift - 0.5, end_a),
+                        Vec3::new(start_b, shift - 0.5, start_a),
                     ],
                     Direction::Z => [
-                        Vec3::new(start_a, start_b, shift + 0.5),
-                        Vec3::new(end_a, start_b, shift + 0.5),
                         Vec3::new(end_a, end_b, shift + 0.5),
                         Vec3::new(start_a, end_b, shift + 0.5),
+                        Vec3::new(start_a, start_b, shift + 0.5),
+                        Vec3::new(end_a, start_b, shift + 0.5),
                     ],
                     Direction::NegZ => [
-                        Vec3::new(start_a, start_b, shift - 0.5),
                         Vec3::new(start_a, end_b, shift - 0.5),
                         Vec3::new(end_a, end_b, shift - 0.5),
                         Vec3::new(end_a, start_b, shift - 0.5),
+                        Vec3::new(start_a, start_b, shift - 0.5),
                     ],
                 };
 
-                let face_normals = match direction {
-                    Direction::X => Vec3::X,
-                    Direction::NegX => Vec3::NEG_X,
-                    Direction::Y => Vec3::Y,
-                    Direction::NegY => Vec3::NEG_Y,
-                    Direction::Z => Vec3::Z,
-                    Direction::NegZ => Vec3::NEG_Z,
-                };
-
                 positions.extend_from_slice(&face_positions);
-                normals.extend_from_slice(&[face_normals; 4]);
+                uvs.extend_from_slice(&face.uvs());
+                indexes.extend_from_slice(&[face.texture_id.0 as u32; 4]);
                 indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
             }
         }
@@ -261,7 +262,8 @@ impl From<VoxelMesh> for Mesh {
             .collect();
 
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.insert_attribute(ChunkMaterial::ATTRIBUTE_TEXTURE_INDEX, indexes);
         mesh.insert_indices(Indices::U32(indices));
 
         mesh

@@ -17,8 +17,10 @@ use noise::{NoiseFn, Perlin};
 
 use crate::{
     chunk::{
-        AirBlock, BlockId, BlockMap, CHUNK_HEIGHT, Chunk, ChunkData, ChunkGenerationPending,
-        ChunkGenerationReady, StoneBlock,
+        AirBlock, StoneBlock,
+        block_map::BlockMap,
+        chunk_data::{CHUNK_HEIGHT, ChunkData},
+        components::{Chunk, ChunkGenerationPending, ChunkGenerationReady},
     },
     main_camera::MainCamera,
     transform::Translation,
@@ -68,26 +70,6 @@ impl Generator {
         });
 
         chunk
-    }
-
-    fn sphere(x: i128, y: i128, z: i128, map: &BlockMap) -> BlockId {
-        let radius = 50;
-
-        if x * x + y * y + z * z <= radius * radius {
-            return map.get_id::<StoneBlock>().unwrap();
-        } else {
-            return map.get_id::<AirBlock>().unwrap();
-        }
-    }
-
-    fn cube(x: i128, y: i128, z: i128, map: &BlockMap) -> BlockId {
-        let size = 2;
-
-        if x.abs() <= size && y.abs() <= size && z.abs() <= size {
-            return map.get_id::<StoneBlock>().unwrap();
-        } else {
-            return map.get_id::<AirBlock>().unwrap();
-        }
     }
 
     pub fn get_chunk(&self, x: i128, y: i128, z: i128) -> Option<Entity> {

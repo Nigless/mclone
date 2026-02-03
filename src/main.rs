@@ -1,56 +1,53 @@
-use std::{f32::consts, ops::Sub, str::FromStr};
+use std::f32::consts;
 
 use bevy::{
-    camera::primitives, color::palettes, dev_tools::fps_overlay::FpsOverlayPlugin,
-    pbr::wireframe::WireframePlugin, prelude::*,
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions},
 };
-use bevy_inspector_egui::{bevy_egui::EguiPlugin, quick::WorldInspectorPlugin};
-use num_bigint::BigInt;
-use num_traits::Float;
 
 use crate::{
-    asset_collection::{AssetCollection, AssetCollectionPlugin},
-    chunk::{BlockMap, CHUNK_HEIGHT, ChunkPlugin, mesh_builder::Face},
+    asset_collection::AssetCollectionPlugin,
+    chunk::ChunkPlugin,
     controlled::Controlled,
-    generator::{Generator, GeneratorPlugin},
+    generator::GeneratorPlugin,
     main_camera::SetAsMainCamera,
     spectator::{Spectator, SpectatorPlugin},
-    transform::{Rotation, TransformPlugin, Translation},
+    transform::{TransformPlugin, Translation},
 };
 mod asset_collection;
 mod chunk;
 mod controlled;
 mod generator;
 mod interpolated;
-mod utils;
 mod main_camera;
 mod spectator;
 mod transform;
+mod utils;
 
 fn main() {
     App::new()
-        .add_plugins((
-            DefaultPlugins,
-            WireframePlugin::default(),
-            FpsOverlayPlugin::default(),
-        ))
-        .add_plugins((EguiPlugin::default(), WorldInspectorPlugin::new()))
+        .add_plugins(DefaultPlugins)
         .add_plugins((
             TransformPlugin,
-            AssetCollectionPlugin,
             SpectatorPlugin,
+            AssetCollectionPlugin,
             ChunkPlugin,
             GeneratorPlugin,
         ))
-        .insert_resource(AmbientLight::NONE)
-        .add_systems(Startup, startup)
+        .insert_resource(ClearColor(Color::linear_rgb(0.5, 0.75, 1.0)))
+        .insert_resource(AmbientLight {
+            color: Color::linear_rgb(0.5, 0.75, 1.0),
+            brightness: 1500.0,
+            ..Default::default()
+        })
+        .add_systems(Startup, (startup, mouse_lock))
         .run();
 }
 
 fn startup(mut commands: Commands) {
     commands.spawn((
         DirectionalLight {
-            illuminance: light_consts::lux::OVERCAST_DAY,
+            illuminance: light_consts::lux::AMBIENT_DAYLIGHT,
             shadows_enabled: true,
             ..default()
         },
@@ -61,4 +58,9 @@ fn startup(mut commands: Commands) {
     commands
         .spawn((Controlled, Spectator::default(), Translation::default()))
         .set_as_main_camera();
+}
+
+fn mouse_lock(mut options: Single<&mut CursorOptions>) {
+    options.grab_mode = CursorGrabMode::Locked;
+    options.visible = false;
 }

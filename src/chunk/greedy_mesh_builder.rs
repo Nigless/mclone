@@ -1,5 +1,6 @@
 use crate::chunk::{
-    BlockMap, CHUNK_HEIGHT, TextureIndex,
+    BlockMap, TextureId,
+    chunk_data::CHUNK_HEIGHT,
     mesh_builder::{ChunkMatrix, Face, MeshBuilder, VoxelMesh},
 };
 
@@ -23,11 +24,11 @@ impl MeshBuilder for GreedyMeshBuilder {
             z: usize,
         ) {
             if y <= CHUNK_HEIGHT && y > 0 && z <= CHUNK_HEIGHT && z > 0 {
-                solid_voxels[0][x][y - 1] |= 1u32 << (z - 1);
+                solid_voxels[0][x][z - 1] |= 1u32 << (y - 1);
             }
 
             if z <= CHUNK_HEIGHT && z > 0 && x <= CHUNK_HEIGHT && x > 0 {
-                solid_voxels[1][y][x - 1] |= 1u32 << (z - 1);
+                solid_voxels[1][y][z - 1] |= 1u32 << (x - 1);
             }
 
             if x <= CHUNK_HEIGHT && x > 0 && y <= CHUNK_HEIGHT && y > 0 {
@@ -65,8 +66,8 @@ impl MeshBuilder for GreedyMeshBuilder {
                     down_mask[i] = (!bottom_slice[i]) & current_slice[i];
                 }
 
-                let up_faces = build_faces(&mut up_mask, slice as u8, TextureIndex(1));
-                let down_faces = build_faces(&mut down_mask, slice as u8, TextureIndex(1));
+                let up_faces = build_faces(&mut up_mask, slice as u8, TextureId(1));
+                let down_faces = build_faces(&mut down_mask, slice as u8, TextureId(1));
 
                 match axis {
                     0 => {
@@ -126,7 +127,7 @@ fn skip_up(mask: &mut [u32; CHUNK_HEIGHT], row: u32, col: u32) -> u32 {
 }
 
 #[tracing::instrument(skip_all)]
-fn build_faces(mask: &mut [u32; CHUNK_HEIGHT], shift: u8, texture: TextureIndex) -> Vec<Face> {
+fn build_faces(mask: &mut [u32; CHUNK_HEIGHT], shift: u8, texture: TextureId) -> Vec<Face> {
     let mut faces = Vec::new();
 
     for col in 0..mask.len() as u32 {

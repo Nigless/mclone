@@ -80,7 +80,10 @@ impl Plugin for TransformPlugin {
     fn build(&self, app: &mut App) {
         app.register_interpolatable::<Translation>()
             .register_interpolatable::<Rotation>()
-            .add_systems(Last, (convert_translation, convert_rotation, convert_scale));
+            .add_systems(
+                Last,
+                (convert_translation, convert_rotation, convert_scale).chain(),
+            );
     }
 }
 
@@ -103,8 +106,7 @@ fn convert_translation(
                 rotation: transform.map(|t| t.rotation()).unwrap_or_default(),
                 scale: transform.map(|t| t.scale()).unwrap_or_default(),
                 ..Default::default()
-            }))
-            .try_remove::<Transform>();
+            }));
     }
 }
 
@@ -120,8 +122,7 @@ fn convert_rotation(
                 rotation: rotation.value,
                 scale: transform.map(|t| t.scale()).unwrap_or_default(),
                 ..Default::default()
-            }))
-            .try_remove::<Transform>();
+            }));
     }
 }
 
@@ -137,7 +138,6 @@ fn convert_scale(
                 rotation: transform.map(|t| t.rotation()).unwrap_or_default(),
                 scale: scale.value,
                 ..Default::default()
-            }))
-            .try_remove::<Transform>();
+            }));
     }
 }
