@@ -1,7 +1,12 @@
+use core::slice;
+
+use bevy::{platform::collections::HashMap, utils::default};
+
 use crate::chunk::{
     BlockMap, TextureId,
+    block_map::BlockId,
     chunk_data::CHUNK_HEIGHT,
-    mesh_builder::{ChunkMatrix, Face, MeshBuilder, VoxelMesh},
+    mesh_builder::{ChunkMatrix, Direction, Face, MeshBuilder, VoxelMesh},
 };
 
 #[derive(Debug)]
@@ -15,26 +20,7 @@ impl MeshBuilder for GreedyMeshBuilder {
             return mesh;
         };
 
-        let mut solid_voxels = [[[0u32; CHUNK_HEIGHT]; 34]; 3];
-
-        fn set_solid(
-            solid_voxels: &mut [[[u32; CHUNK_HEIGHT]; 34]; 3],
-            x: usize,
-            y: usize,
-            z: usize,
-        ) {
-            if y <= CHUNK_HEIGHT && y > 0 && z <= CHUNK_HEIGHT && z > 0 {
-                solid_voxels[0][x][z - 1] |= 1u32 << (y - 1);
-            }
-
-            if z <= CHUNK_HEIGHT && z > 0 && x <= CHUNK_HEIGHT && x > 0 {
-                solid_voxels[1][y][z - 1] |= 1u32 << (x - 1);
-            }
-
-            if x <= CHUNK_HEIGHT && x > 0 && y <= CHUNK_HEIGHT && y > 0 {
-                solid_voxels[2][z][x - 1] |= 1u32 << (y - 1);
-            }
-        }
+        let mut solid_voxels = [[[None; CHUNK_HEIGHT + 2]; CHUNK_HEIGHT + 2]; CHUNK_HEIGHT + 2];
 
         for x in 0..CHUNK_HEIGHT + 2 {
             for y in 0..CHUNK_HEIGHT + 2 {
@@ -44,46 +30,71 @@ impl MeshBuilder for GreedyMeshBuilder {
                     };
 
                     if block_map.get_properties_by_id(id).unwrap().is_solid {
-                        set_solid(&mut solid_voxels, x, y, z)
+                        solid_voxels[x][y][z] = Some(id);
                     }
                 }
             }
         }
 
-        for axis in 0..solid_voxels.len() {
-            let axis_col = solid_voxels[axis];
+        let get_voxel = |axis: Direction, x: usize, y: usize, z: usize| match axis {
+            Direction::X => solid_voxels[x][z][y],
+            Direction::Y => solid_voxels[z][x][y],
+            Direction::Z => solid_voxels[y][z][x],
+            _ => panic!(),
+        };
 
-            for slice in 0..CHUNK_HEIGHT {
-                let mut up_mask = [0u32; CHUNK_HEIGHT];
-                let mut down_mask = [0u32; CHUNK_HEIGHT];
+        for axis in [Direction::X, Direction::Y, Direction::Z] {
+            for slice_i in 1..CHUNK_HEIGHT + 1 {
+                let mut masks_map =
+                    HashMap::<BlockId, ([u32; CHUNK_HEIGHT], [u32; CHUNK_HEIGHT])>::new();
 
-                for i in 0..CHUNK_HEIGHT {
-                    let top_slice = axis_col[slice + 2];
-                    let current_slice = axis_col[slice + 1];
-                    let bottom_slice = axis_col[slice];
+                for col_i in 1..CHUNK_HEIGHT + 1 {
+                    for block_i in 1..CHUNK_HEIGHT + 1 {
+                        let top_voxel = get_voxel(axis, slice_i + 1, col_i, block_i);
+                        let current_voxel = get_voxel(axis, slice_i, col_i, block_i);
+                        let bottom_voxel = get_voxel(axis, slice_i - 1, col_i, block_i);
 
-                    up_mask[i] = (!top_slice[i]) & current_slice[i];
-                    down_mask[i] = (!bottom_slice[i]) & current_slice[i];
+                        let Some(id) = current_voxel else {
+                            continue;
+                        };
+
+                        let (mut up_mask, mut down_mask) =
+                            masks_map.get(&id).cloned().unwrap_or_default();
+
+                        if top_voxel.is_none() {
+                            up_mask[col_i - 1] |= 1u32 << (block_i - 1);
+                        }
+
+                        if bottom_voxel.is_none() {
+                            down_mask[col_i - 1] |= 1u32 << (block_i - 1);
+                        }
+
+                        masks_map.insert(id, (up_mask, down_mask));
+                    }
                 }
 
-                let up_faces = build_faces(&mut up_mask, slice as u8, TextureId(1));
-                let down_faces = build_faces(&mut down_mask, slice as u8, TextureId(1));
+                for (id, (mut up_mask, mut down_mask)) in masks_map {
+                    let texture = block_map.get_properties_by_id(id).unwrap().texture.unwrap();
 
-                match axis {
-                    0 => {
-                        mesh.x.extend(up_faces);
-                        mesh.neg_x.extend(down_faces);
+                    let up_faces = build_faces(&mut up_mask, (slice_i - 1) as u8, texture);
+                    let down_faces = build_faces(&mut down_mask, (slice_i - 1) as u8, texture);
+
+                    match axis {
+                        Direction::X => {
+                            mesh.x.extend(up_faces);
+                            mesh.neg_x.extend(down_faces);
+                        }
+                        Direction::Y => {
+                            mesh.y.extend(up_faces);
+                            mesh.neg_y.extend(down_faces);
+                        }
+                        Direction::Z => {
+                            mesh.z.extend(up_faces);
+                            mesh.neg_z.extend(down_faces);
+                        }
+                        _ => panic!(),
                     }
-                    1 => {
-                        mesh.y.extend(up_faces);
-                        mesh.neg_y.extend(down_faces);
-                    }
-                    2 => {
-                        mesh.z.extend(up_faces);
-                        mesh.neg_z.extend(down_faces);
-                    }
-                    _ => (),
-                };
+                }
             }
         }
 

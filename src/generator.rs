@@ -17,7 +17,7 @@ use noise::{NoiseFn, Perlin};
 
 use crate::{
     chunk::{
-        AirBlock, StoneBlock,
+        AirBlock, DirtBlock, StoneBlock,
         block_map::BlockMap,
         chunk_data::{CHUNK_HEIGHT, ChunkData},
         components::{Chunk, ChunkGenerationPending, ChunkGenerationReady},
@@ -65,6 +65,10 @@ impl Generator {
             if y as f64 > n * 20.0 {
                 return map.get_id::<AirBlock>().unwrap();
             };
+
+            if n > 0.3 {
+                return map.get_id::<DirtBlock>().unwrap();
+            }
 
             return map.get_id::<StoneBlock>().unwrap();
         });

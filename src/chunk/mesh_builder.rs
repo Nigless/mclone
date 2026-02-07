@@ -81,7 +81,7 @@ impl<'a> ChunkMatrix<'a> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 #[repr(u8)]
 pub enum Direction {
     X,
