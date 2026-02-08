@@ -1,10 +1,7 @@
-use core::slice;
-
-use bevy::{platform::collections::HashMap, utils::default};
+use bevy::platform::collections::HashMap;
 
 use crate::chunk::{
     BlockMap, TextureId,
-    block_map::BlockId,
     chunk_data::CHUNK_HEIGHT,
     mesh_builder::{ChunkMatrix, Direction, Face, MeshBuilder, VoxelMesh},
 };
@@ -37,16 +34,16 @@ impl MeshBuilder for GreedyMeshBuilder {
         }
 
         let get_voxel = |axis: Direction, x: usize, y: usize, z: usize| match axis {
-            Direction::X => solid_voxels[x][z][y],
-            Direction::Y => solid_voxels[z][x][y],
-            Direction::Z => solid_voxels[y][z][x],
+            Direction::PosX => solid_voxels[x][z][y],
+            Direction::PosY => solid_voxels[z][x][y],
+            Direction::PosZ => solid_voxels[y][z][x],
             _ => panic!(),
         };
 
-        for axis in [Direction::X, Direction::Y, Direction::Z] {
+        for axis in [Direction::PosX, Direction::PosY, Direction::PosZ] {
             for slice_i in 1..CHUNK_HEIGHT + 1 {
-                let mut masks_map =
-                    HashMap::<BlockId, ([u32; CHUNK_HEIGHT], [u32; CHUNK_HEIGHT])>::new();
+                let mut masks_up = HashMap::<TextureId, [u32; CHUNK_HEIGHT]>::new();
+                let mut masks_down = HashMap::<TextureId, [u32; CHUNK_HEIGHT]>::new();
 
                 for col_i in 1..CHUNK_HEIGHT + 1 {
                     for block_i in 1..CHUNK_HEIGHT + 1 {
@@ -58,39 +55,60 @@ impl MeshBuilder for GreedyMeshBuilder {
                             continue;
                         };
 
-                        let (mut up_mask, mut down_mask) =
-                            masks_map.get(&id).cloned().unwrap_or_default();
+                        let texture = &block_map.get_properties_by_id(id).unwrap().texture;
 
-                        if top_voxel.is_none() {
-                            up_mask[col_i - 1] |= 1u32 << (block_i - 1);
+                        if let Some(texture_id) = texture.get_by_direction(axis) {
+                            let mut up_mask = masks_up.remove(&texture_id).unwrap_or_default();
+
+                            if top_voxel.is_none() {
+                                up_mask[col_i - 1] |= 1u32 << (block_i - 1);
+                            }
+
+                            masks_up.insert(texture_id, up_mask);
                         }
 
-                        if bottom_voxel.is_none() {
-                            down_mask[col_i - 1] |= 1u32 << (block_i - 1);
-                        }
+                        if let Some(texture_id) = texture.get_by_direction((axis as u8 + 1).into())
+                        {
+                            let mut down_mask = masks_down.remove(&texture_id).unwrap_or_default();
 
-                        masks_map.insert(id, (up_mask, down_mask));
+                            if bottom_voxel.is_none() {
+                                down_mask[col_i - 1] |= 1u32 << (block_i - 1);
+                            }
+
+                            masks_down.insert(texture_id, down_mask);
+                        }
                     }
                 }
 
-                for (id, (mut up_mask, mut down_mask)) in masks_map {
-                    let texture = block_map.get_properties_by_id(id).unwrap().texture.unwrap();
-
-                    let up_faces = build_faces(&mut up_mask, (slice_i - 1) as u8, texture);
-                    let down_faces = build_faces(&mut down_mask, (slice_i - 1) as u8, texture);
+                for (id, mut mask) in masks_up {
+                    let faces = build_faces(&mut mask, (slice_i - 1) as u8, id);
 
                     match axis {
-                        Direction::X => {
-                            mesh.x.extend(up_faces);
-                            mesh.neg_x.extend(down_faces);
+                        Direction::PosX => {
+                            mesh.x.extend(faces);
                         }
-                        Direction::Y => {
-                            mesh.y.extend(up_faces);
-                            mesh.neg_y.extend(down_faces);
+                        Direction::PosY => {
+                            mesh.y.extend(faces);
                         }
-                        Direction::Z => {
-                            mesh.z.extend(up_faces);
-                            mesh.neg_z.extend(down_faces);
+                        Direction::PosZ => {
+                            mesh.z.extend(faces);
+                        }
+                        _ => panic!(),
+                    }
+                }
+
+                for (id, mut mask) in masks_down {
+                    let faces = build_faces(&mut mask, (slice_i - 1) as u8, id);
+
+                    match axis {
+                        Direction::PosX => {
+                            mesh.neg_x.extend(faces);
+                        }
+                        Direction::PosY => {
+                            mesh.neg_y.extend(faces);
+                        }
+                        Direction::PosZ => {
+                            mesh.neg_z.extend(faces);
                         }
                         _ => panic!(),
                     }

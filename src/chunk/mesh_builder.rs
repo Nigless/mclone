@@ -84,12 +84,25 @@ impl<'a> ChunkMatrix<'a> {
 #[derive(Debug, Clone, Copy)]
 #[repr(u8)]
 pub enum Direction {
-    X,
+    PosX,
     NegX,
-    Y,
+    PosY,
     NegY,
-    Z,
+    PosZ,
     NegZ,
+}
+
+impl From<u8> for Direction {
+    fn from(value: u8) -> Self {
+        [
+            Direction::PosX,
+            Direction::NegX,
+            Direction::PosY,
+            Direction::NegY,
+            Direction::PosZ,
+            Direction::NegZ,
+        ][value as usize]
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -176,11 +189,11 @@ impl VoxelMesh {
 
     fn faces(&self) -> Vec<(Direction, &Vec<Face>)> {
         let mut result = Vec::new();
-        result.push((Direction::X, &self.x));
+        result.push((Direction::PosX, &self.x));
         result.push((Direction::NegX, &self.neg_x));
-        result.push((Direction::Y, &self.y));
+        result.push((Direction::PosY, &self.y));
         result.push((Direction::NegY, &self.neg_y));
-        result.push((Direction::Z, &self.z));
+        result.push((Direction::PosZ, &self.z));
         result.push((Direction::NegZ, &self.neg_z));
 
         return result;
@@ -206,7 +219,7 @@ impl From<VoxelMesh> for Mesh {
                 let (end_a, end_b) = (face.end.x as f32 + 0.5, face.end.y as f32 + 0.5);
 
                 let face_positions = match direction {
-                    Direction::X => [
+                    Direction::PosX => [
                         Vec3::new(shift + 0.5, end_b, start_a),
                         Vec3::new(shift + 0.5, end_b, end_a),
                         Vec3::new(shift + 0.5, start_b, end_a),
@@ -218,7 +231,7 @@ impl From<VoxelMesh> for Mesh {
                         Vec3::new(shift - 0.5, start_b, start_a),
                         Vec3::new(shift - 0.5, start_b, end_a),
                     ],
-                    Direction::Y => [
+                    Direction::PosY => [
                         Vec3::new(start_b, shift + 0.5, start_a),
                         Vec3::new(start_b, shift + 0.5, end_a),
                         Vec3::new(end_b, shift + 0.5, end_a),
@@ -230,7 +243,7 @@ impl From<VoxelMesh> for Mesh {
                         Vec3::new(start_b, shift - 0.5, end_a),
                         Vec3::new(start_b, shift - 0.5, start_a),
                     ],
-                    Direction::Z => [
+                    Direction::PosZ => [
                         Vec3::new(end_a, end_b, shift + 0.5),
                         Vec3::new(start_a, end_b, shift + 0.5),
                         Vec3::new(start_a, start_b, shift + 0.5),

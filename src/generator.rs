@@ -17,8 +17,8 @@ use noise::{NoiseFn, Perlin};
 
 use crate::{
     chunk::{
-        AirBlock, DirtBlock, StoneBlock,
-        block_map::BlockMap,
+        AirBlock, DirtBlock, GrassBlock,
+        block_map::{BlockId, BlockMap},
         chunk_data::{CHUNK_HEIGHT, ChunkData},
         components::{Chunk, ChunkGenerationPending, ChunkGenerationReady},
     },
@@ -56,24 +56,30 @@ impl Generator {
             let y = chunk_y * CHUNK_HEIGHT as i128 + y as i128 - (CHUNK_HEIGHT as i128 / 2);
             let z = chunk_z * CHUNK_HEIGHT as i128 + z as i128 - (CHUNK_HEIGHT as i128 / 2);
 
-            let scale = 0.02;
-
-            let n = self
-                .noise
-                .get([x as f64 * scale, y as f64 * scale, z as f64 * scale]);
-
-            if y as f64 > n * 20.0 {
-                return map.get_id::<AirBlock>().unwrap();
-            };
-
-            if n > 0.3 {
-                return map.get_id::<DirtBlock>().unwrap();
+            if self.get_block(x, y + 1, z, map) == map.get_id::<AirBlock>().unwrap() {
+                if self.get_block(x, y, z, map) == map.get_id::<DirtBlock>().unwrap() {
+                    return map.get_id::<GrassBlock>().unwrap();
+                }
             }
 
-            return map.get_id::<StoneBlock>().unwrap();
+            return self.get_block(x, y, z, map);
         });
 
         chunk
+    }
+
+    fn get_block(&self, x: i128, y: i128, z: i128, map: &BlockMap) -> BlockId {
+        let scale = 0.02;
+
+        let n = self
+            .noise
+            .get([x as f64 * scale, y as f64 * scale, z as f64 * scale]);
+
+        if y as f64 > n * 20.0 {
+            return map.get_id::<AirBlock>().unwrap();
+        };
+
+        return map.get_id::<DirtBlock>().unwrap();
     }
 
     pub fn get_chunk(&self, x: i128, y: i128, z: i128) -> Option<Entity> {

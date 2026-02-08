@@ -23,6 +23,7 @@ use crate::{
     chunk::{
         block_map::{
             Block, BlockMap, BlockMapPlugin, BlockProperties, BlockResolver, RegisterBlock,
+            TextureFaces,
         },
         components::{Chunk, ChunkGenerationReady, ChunkMeshingPending, ChunkMeshingReady},
         greedy_mesh_builder::GreedyMeshBuilder,
@@ -39,7 +40,7 @@ impl Block for AirBlock {
     fn props(_: BlockResolver) -> BlockProperties {
         BlockProperties {
             is_solid: false,
-            texture: None,
+            texture: TextureFaces::None,
         }
     }
 }
@@ -50,7 +51,22 @@ impl Block for DirtBlock {
     fn props(mut rsv: BlockResolver) -> BlockProperties {
         BlockProperties {
             is_solid: true,
-            texture: Some(rsv.load_texture("dirt.png")),
+            texture: TextureFaces::Uniform(rsv.load_texture("dirt.png")),
+        }
+    }
+}
+
+pub struct GrassBlock;
+
+impl Block for GrassBlock {
+    fn props(mut rsv: BlockResolver) -> BlockProperties {
+        BlockProperties {
+            is_solid: true,
+            texture: TextureFaces::Sided {
+                top: rsv.load_texture("grass_top.png"),
+                sides: rsv.load_texture("grass_side.png"),
+                bottom: rsv.load_texture("dirt.png"),
+            },
         }
     }
 }
@@ -61,7 +77,7 @@ impl Block for StoneBlock {
     fn props(mut rsv: BlockResolver) -> BlockProperties {
         BlockProperties {
             is_solid: true,
-            texture: Some(rsv.load_texture("stone.png")),
+            texture: TextureFaces::Uniform(rsv.load_texture("stone.png")),
         }
     }
 }
@@ -77,6 +93,7 @@ impl Plugin for ChunkPlugin {
             .register_block::<AirBlock>()
             .register_block::<StoneBlock>()
             .register_block::<DirtBlock>()
+            .register_block::<GrassBlock>()
             .add_systems(
                 FixedFirst,
                 (start_mesh_generating, complete_mesh_generating),

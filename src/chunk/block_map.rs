@@ -10,6 +10,7 @@ use bevy::{
 
 use crate::chunk::{
     TextureId,
+    mesh_builder::Direction,
     texture_map::{TextureMap, TextureMapPlugin},
 };
 
@@ -36,9 +37,85 @@ pub trait Block {
 }
 
 #[derive(Reflect, Clone, Debug)]
+pub enum TextureFaces {
+    None,
+    Uniform(TextureId),
+    Sided {
+        top: TextureId,
+        sides: TextureId,
+        bottom: TextureId,
+    },
+    Individual {
+        x: TextureId,
+        neg_x: TextureId,
+        z: TextureId,
+        neg_z: TextureId,
+        y: TextureId,
+        neg_y: TextureId,
+    },
+}
+
+impl TextureFaces {
+    pub fn get_by_direction(&self, direction: Direction) -> Option<TextureId> {
+        let _x;
+        let _neg_x;
+        let _z;
+        let _neg_z;
+        let _y;
+        let _neg_y;
+
+        match self {
+            TextureFaces::None => return None,
+            TextureFaces::Uniform(texture_id) => {
+                _x = texture_id;
+                _neg_x = texture_id;
+                _z = texture_id;
+                _neg_z = texture_id;
+                _y = texture_id;
+                _neg_y = texture_id;
+            }
+            TextureFaces::Sided { top, sides, bottom } => {
+                _x = sides;
+                _neg_x = sides;
+                _z = sides;
+                _neg_z = sides;
+                _y = top;
+                _neg_y = bottom;
+            }
+            TextureFaces::Individual {
+                x,
+                neg_x,
+                z,
+                neg_z,
+                y,
+                neg_y,
+            } => {
+                _x = x;
+                _neg_x = neg_x;
+                _z = z;
+                _neg_z = neg_z;
+                _y = y;
+                _neg_y = neg_y;
+            }
+        };
+
+        let result = match direction {
+            Direction::PosX => _x,
+            Direction::NegX => _neg_x,
+            Direction::PosY => _y,
+            Direction::NegY => _neg_y,
+            Direction::PosZ => _z,
+            Direction::NegZ => _neg_z,
+        };
+
+        Some(result.clone())
+    }
+}
+
+#[derive(Reflect, Clone, Debug)]
 pub struct BlockProperties {
     pub is_solid: bool,
-    pub texture: Option<TextureId>,
+    pub texture: TextureFaces,
 }
 
 #[derive(Hash, Eq, PartialEq, Clone, Copy, Debug)]

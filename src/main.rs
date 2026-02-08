@@ -1,5 +1,3 @@
-use std::f32::consts;
-
 use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions},
@@ -45,15 +43,6 @@ fn main() {
 }
 
 fn startup(mut commands: Commands) {
-    commands.spawn((
-        DirectionalLight {
-            illuminance: light_consts::lux::AMBIENT_DAYLIGHT,
-            shadows_enabled: true,
-            ..default()
-        },
-        Transform::from_rotation(Quat::from_rotation_x(-consts::PI / 4.)),
-    ));
-
     // * spectator
     commands
         .spawn((Controlled, Spectator::default(), Translation::default()))
